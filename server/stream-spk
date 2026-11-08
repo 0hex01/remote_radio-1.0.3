@@ -1,0 +1,56 @@
+#!/bin/bash
+# Speakers back on while streaming by restoring the local speaker loopback.
+# Never change VLC's sink-input mute state or the broadcast route.
+# Nothing running : cold-starts playlist mode in THIS terminal.
+# Ends attached to a live listener count; Ctrl+C stops the stream.
+
+# NOTE - routing, not muting: "speakers off"/"mic off" are done ONLY by
+# loading or unloading PulseAudio loopbacks. Never mute or unmute VLC,
+# sink-inputs, or sources: VLC feeds the broadcast, so muting it mutes
+# the stream for every listener. This must always stay routing-based.
+
+attach() {
+    # rig up but no playlist window? open one - vlc output routes in
+    if ! pgrep -f 'vlc /tmp/stream-silence.wav' >/dev/null 2>&1; then
+        [ -f /tmp/stream-silence.wav ] || python3 -c "import wave;w=wave.open('/tmp/stream-silence.wav','wb');w.setnchannels(2);w.setsampwidth(2);w.setframerate(44100);w.writeframes(b'\0'*176400);w.close()" 2>/dev/null
+        vlc /tmp/stream-silence.wav >/dev/null 2>&1 &
+        echo $! >/tmp/stream-gui.pid
+    fi
+    # only attach the live listener display on a real terminal; when the
+    # API spawns this detached there is no terminal and nothing to watch
+    [ -t 1 ] || return 0
+    echo "live - Ctrl+C stops the stream"
+    trap 'stream-off; exit 0' INT
+    # exact count from stream-relay's client registry
+    local n=x c
+    while sleep 2; do
+        c=$(cat /tmp/stream-listeners 2>/dev/null); c=${c:-0}
+        [ "$c" != "$n" ] && { n=$c; printf '\r\033[Klisteners: %s' "$c"; }
+    done
+}
+
+# The encoder also has --sout: identify the broadcast rig by its sink.
+if pactl list short sinks | awk '$2=="broadcast" {found=1} END {exit !found}'; then
+    if pactl list short modules | awk '
+        $2=="module-loopback" && /source=stream_tap[.]monitor/ &&
+        !/sink=(broadcast|bluez_sink[.])([[:space:]]|$)/ {found=1}
+        END {exit !found}'; then
+        echo "laptop speakers already connected"
+    else
+        REAL=$(pactl list short sinks | awk '$2 ~ /^alsa_output/ {print $2; exit}')
+        [ -z "$REAL" ] && REAL=$(pactl list short sinks | \
+            awk '$2!="stream_tap" && $2!="broadcast" && $2 !~ /^bluez_sink[.]/ {print $2; exit}')
+        [ -z "$REAL" ] && { echo "no laptop output found" >&2; exit 1; }
+        pactl load-module module-loopback \
+            source=stream_tap.monitor sink="$REAL" latency_msec=50 adjust_time=10 >/dev/null \
+            && echo "laptop speakers connected (loopback to $REAL)"
+    fi
+    attach
+fi
+
+if pgrep -f 'vlc .*--sout' >/dev/null 2>&1; then
+    echo "legacy VLC-only mode has no separate speaker route; use stream-mix" >&2
+    exit 1
+fi
+
+exec stream

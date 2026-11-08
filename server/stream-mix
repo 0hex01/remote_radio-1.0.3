@@ -1,0 +1,669 @@
+#!/bin/bash
+# Stream this PC's live audio output as MP3 over HTTP, always at 100%.
+#
+# How it works:
+#   apps -> stream_tap (null sink, pinned to 100%) -> VLC captures its monitor
+#        -> module-loopback copies tap audio to the real sound card (speakers)
+#   Because the stream reads BEFORE your real-sink volume is applied, the
+#   stream level never changes with your local volume.
+#
+# Public access:
+#   cloudflared quick tunnel gives a temporary HTTPS URL. A watchdog checks
+#   it every 25s - if the tunnel dies (Cloudflare 530 or process exit) it is
+#   restarted and https://0hex01.neocities.org/ is updated to the new URL,
+#   so that one link always works.
+#
+# Speaker volume while running: pavucontrol -> Output Devices -> real device,
+# or: pactl set-sink-volume <real-sink> +/-10%
+#
+# Usage: stream [file] [port] [bitrate]
+#   stream            -> live desktop audio (+ mic)
+#   stream song.mp3   -> loop a prerecorded file into the same pipeline
+
+# NOTE - routing, not muting: "speakers off"/"mic off" are done ONLY by
+# loading or unloading PulseAudio loopbacks. Never mute or unmute VLC,
+# sink-inputs, or sources: VLC feeds the broadcast, so muting it mutes
+# the stream for every listener. This must always stay routing-based.
+
+case "$1" in
+    -h|--help|help)
+        cat <<'EOF'
+0hex01 RADIO - commands
+
+  PLAYLIST MODE (GUI VLC - stream whatever plays in the VLC window)
+  ----------------------------------------------------------------
+  stream              open the special VLC; build your playlist there,
+                      press play = on-air. plays locally + broadcasts.
+  stream file.mp3     queue a file into the special VLC's playlist
+  stream-off          stop everything (VLC, tunnel, helpers) - works in
+                      both modes
+
+  SPEAKERS (work in both modes)
+  ----------------------------------------------------------------
+  stream-nospk        disconnect laptop speakers - stream keeps broadcasting
+  stream-spk          speakers back on
+
+  MIX MODE (PulseAudio pipeline - needed for mic / all-desktop audio)
+  ----------------------------------------------------------------
+  stream-mix          capture sound card directly - VLC audio only, plus
+                      mic on the stream (never on speakers)
+  stream-micon        mic -> stream (auto-switches to mix mode)
+  stream-micoff       mic off
+  stream-michp        mic -> stream + headphones (monitor yourself -
+                      HEADPHONES REQUIRED or you get feedback)
+  stream-all          ALL desktop audio -> stream, not just VLC
+                      (auto-switches to mix mode)
+
+  URLS
+  ----------------------------------------------------------------
+  listener page       https://0hex01.neocities.org/
+  direct stream       https://radio.primarymail.org/0hex01.mp3
+
+  logs: /tmp/stream.log  /tmp/stream-vlc.log  /tmp/stream-cloudflared.log
+EOF
+        exit 0 ;;
+esac
+
+FILE=""
+if [ -f "$1" ]; then FILE="$1"; shift; fi
+PORT=${1:-8080}
+BITRATE=${2:-320}
+case "$PORT" in ''|*[!0-9]*) PORT=8080 ;; esac
+case "$BITRATE" in ''|*[!0-9]*) BITRATE=320 ;; esac
+CFD="$HOME/bin/cloudflared"
+KEYFILE="$HOME/.neocities-key"
+IP=$(hostname -I | awk '{print $1}')
+LOG=/tmp/stream.log
+CF_LOG=/tmp/stream-cloudflared.log
+VLC_LOG=/tmp/stream-vlc.log
+dbg() { echo "[$(date +%H:%M:%S)] $*" >>"$LOG"; }
+
+# wait for PulseAudio to actually answer before touching it - after a
+# crash every pactl call would silently fail and we'd build a dead rig
+if ! pactl info >/dev/null 2>&1; then
+    echo "PulseAudio not responding - waiting for it to come up..."
+    dbg "pulseaudio unreachable at startup - waiting"
+    for _ in $(seq 1 20); do
+        pactl info >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    pactl info >/dev/null 2>&1 || {
+        echo "FATAL: PulseAudio still unreachable - fix audio and retry" >&2
+        dbg "FATAL: pulseaudio still unreachable, giving up"
+        exit 1
+    }
+    dbg "pulseaudio recovered"
+fi
+
+# kill leftovers from a previous run so port/tunnel don't collide
+pkill -f 'cloudflared tunnel' 2>/dev/null
+pkill -f 'vlc .*--sout' 2>/dev/null   # old gui-mode encoder vlc (holds :PORT)
+pkill -f 'pulse://broadcast.monitor' 2>/dev/null
+pkill -f 'pulse://stream_tap.monitor' 2>/dev/null
+pkill -f 'cvlc --loop --play-and-exit' 2>/dev/null
+pkill -x pactl 2>/dev/null   # orphan 'pactl subscribe' routers from killed sessions
+sleep 1
+for m in $(pactl list short modules | \
+           awk '/loopback|null-sink/ && /stream_tap|broadcast/ {print $1}'); do
+    pactl unload-module "$m" 2>>"$LOG" && dbg "unloaded stale module $m" \
+        || dbg "stale module $m unload FAILED"
+done
+
+# the real sound card: prefer an actual alsa output, fall back to any
+# sink that isn't ours (never default to stream_tap/broadcast)
+REAL=$(pactl list short sinks | awk '$2 ~ /^alsa_output/ {print $2; exit}')
+[ -z "$REAL" ] && REAL=$(pactl list short sinks | \
+    grep -vE 'stream_tap|broadcast' | awk '{print $2}' | head -1)
+[ -z "$REAL" ] && REAL=$(pactl get-default-sink)
+dbg "start: REAL=$REAL port=$PORT bitrate=$BITRATE file=${FILE:-none}"
+
+cleanup() {
+    [ -n "$WD_PID" ] && kill "$WD_PID" 2>/dev/null
+    [ -n "$GUARD_PID" ] && kill "$GUARD_PID" 2>/dev/null
+    [ -n "$ROUTE_PID" ] && kill "$ROUTE_PID" 2>/dev/null
+    [ -n "$SILENCE_PID" ] && kill "$SILENCE_PID" 2>/dev/null
+    [ -n "$PLAY_PID" ] && kill "$PLAY_PID" 2>/dev/null
+    [ -n "$GUI_PID" ] && kill "$GUI_PID" 2>/dev/null
+    rm -f /tmp/stream-gui.pid 2>/dev/null
+    # encoder too: on a FATAL exit it would stay orphaned holding :PORT
+    [ -n "$VLC_PID" ] && kill "$VLC_PID" 2>/dev/null
+    [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null
+    rm -f /tmp/stream-listeners 2>/dev/null
+    pkill -f 'pulse://broadcast.monitor' 2>/dev/null
+    # watchdog restarts cloudflared inside a subshell, so CFD_PID here is
+    # stale - sweep by pattern so the live tunnel can't escape cleanup
+    [ -n "$CFD_PID" ] && kill "$CFD_PID" 2>/dev/null
+    pkill -f 'cloudflared tunnel' 2>/dev/null
+    pactl set-default-sink "$REAL" 2>/dev/null
+    [ -n "$LOOP_ID" ] && pactl unload-module "$LOOP_ID" 2>/dev/null
+    [ -n "$MICLOOP_ID" ] && pactl unload-module "$MICLOOP_ID" 2>/dev/null
+    [ -n "$HPLOOP_ID" ] && pactl unload-module "$HPLOOP_ID" 2>/dev/null
+    [ -n "$APPSLOOP_ID" ] && pactl unload-module "$APPSLOOP_ID" 2>/dev/null
+    [ -n "$TAP_ID" ] && pactl unload-module "$TAP_ID" 2>/dev/null
+    [ -n "$BCAST_ID" ] && pactl unload-module "$BCAST_ID" 2>/dev/null
+    rm -f "$ALLFLAG" 2>/dev/null
+    publish_status OFFLINE 2>/dev/null   # page lamp goes dark
+    dbg "cleanup done"
+    echo "Restored default sink: $REAL"
+}
+trap cleanup EXIT INT TERM
+
+publish_page() {
+    [ -f "$KEYFILE" ] || { echo "Neocities : ~/.neocities-key missing - page not updated"; return; }
+    local page resp
+    page=$(mktemp /tmp/stream-page.XXXXXX.html)
+    cat >"$page" <<EOF
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-store">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0hex01 RADIO</title>
+<style>
+body{margin:0;height:100vh;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#0b0b0f;color:#eee;font-family:system-ui,sans-serif;padding:16px;box-sizing:border-box}
+img{max-width:400px;max-height:22vh;border-radius:16px}
+h1{margin:0;font-size:28px;letter-spacing:2px}
+audio{width:90%;max-width:480px}
+a{color:#7fd0ff}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#f66;margin-right:8px;animation:b 1s infinite alternate}
+@keyframes b{to{opacity:.3}}
+#lv.on #lamp{background:#f33;box-shadow:0 0 12px #f33;animation:b 1s infinite alternate}
+#lv.on #lt{color:#f33}
+input,#u{width:90%;max-width:560px;padding:10px;font-size:14px;font-family:monospace;background:#16161d;color:#7fd0ff;border:1px solid #333;border-radius:6px;text-align:center}
+button{padding:10px 22px;font-size:14px;background:#7fd0ff;color:#0b0b0f;border:0;border-radius:6px;cursor:pointer}
+small{color:#888}
+#art{max-height:14vh!important;max-width:14vh!important}
+@media(max-width:640px){
+body{height:100dvh;min-height:0;overflow:hidden;gap:4px;padding:5px;justify-content:center}
+img{max-width:170px;max-height:170px}
+h1{font-size:20px;letter-spacing:1px}
+button{font-size:12px;padding:7px 14px}
+#pp{font-size:15px!important;padding:9px 28px!important}
+#st{font-size:11px}
+#art{max-width:90px!important;max-height:90px!important}
+#np{font-size:11px}
+#apk{font-size:12px!important}
+#mute{font-size:18px}
+#vol{width:140px}
+#u{max-width:96vw;padding:6px;font-size:10px;word-break:break-all;min-height:3em;height:auto;overflow:hidden;resize:none}
+small{font-size:10px}
+small,p{text-align:center}
+#bp{display:none}
+}
+</style>
+</head>
+<body>
+<img src="logo.png" alt="0hex01">
+<img id="art" src="" alt="" style="display:none;max-width:170px;max-height:170px;border-radius:10px">
+<div id="np" style="font-size:14px;color:#eee;min-height:18px"></div>
+<h1>0hex01 RADIO</h1>
+<small>for best results use VLC or VLC mobile - copy the stream URL below and paste url (press ctrl+v)</small>
+<a id="apk" href="https://github.com/0hex01/0hex01-apk/releases/latest/download/0hex01-Radio-debug.apk" style="font-size:15px">android app download</a>
+<small>to install on your phone: open the link &rarr; Download &rarr; open the downloaded .apk file &rarr; allow &ldquo;install unknown apps&rdquo; for your browser if asked &rarr; Install</small>
+<div id="lv" style="display:flex;align-items:center;gap:8px">
+<span id="lamp" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:#400;transition:all .3s"></span>
+<span id="lt" style="font-weight:bold;letter-spacing:2px;color:#555;transition:all .3s">OFFLINE</span>
+</div>
+<audio id="a" preload="none"></audio>
+<button id="pp" style="font-size:20px;padding:14px 44px">&#9654; play</button>
+<p id="st" style="margin:0;font-size:13px;color:#7fd0ff">ready</p>
+<div style="display:flex;align-items:center;gap:10px">
+<span id="mute" style="cursor:pointer;font-size:22px;user-select:none" title="mute">&#128266;</span>
+<input type="range" id="vol" min="0" max="100" value="80" style="width:200px;padding:0;accent-color:#7fd0ff" title="volume">
+</div>
+<small id="bp">Be patient, it will play.</small>
+<textarea id="u" readonly onclick="this.select()">$TUN_URL/0hex01.mp3</textarea>
+<button onclick="navigator.clipboard.writeText(document.getElementById('u').value);this.textContent='copied!'">copy stream URL</button>
+<script>
+var art=document.getElementById('art'),np=document.getElementById('np'),lastArt='';
+function npoll(){fetch('nowplaying.json?b='+Date.now()).then(function(r){return r.json()}).then(function(d){
+np.textContent=(d.artist?d.artist+' - ':'')+(d.title||'');
+var s=d.art?d.art+'?v='+d.v:'';
+if(s!==lastArt){lastArt=s;if(s){art.src=s;art.style.display='block'}else{art.style.display='none';art.src=''}}
+}).catch(function(){});}
+setInterval(npoll,5000);npoll();
+var a=document.getElementById('a'),b=document.getElementById('pp'),
+    st=document.getElementById('st'),vol=document.getElementById('vol'),
+    mu=document.getElementById('mute'),
+    url="$TUN_URL/0hex01.mp3",on=false,retry=0;
+function fresh(){a.src=url+'?t='+Date.now();a.load();}  // cache-bust: firefox media cache serves stale mp3 otherwise
+// NO preload: a page view must not open a stream conn - only play does.
+// preload'd conns also leaked server-side and inflated the listener count
+a.volume=vol.value/100;
+vol.oninput=function(){a.volume=vol.value/100;a.muted=false;mu.innerHTML='&#128266;';};
+mu.onclick=function(){a.muted=!a.muted;mu.innerHTML=a.muted?'&#128263;':'&#128266;';};
+function say(t){st.textContent=t;}
+// LIVE lamp: probe the stream - lit when real bytes are flowing
+var live=false,autoplayed=false;
+function setLive(x){
+    live=x;
+    document.getElementById('lv').className=x?'on':'';
+    var lt=document.getElementById('lt');
+    lt.textContent=x?'LIVE':'OFFLINE';
+    // stream died while we were playing: stop AND dump the buffer so
+    // it can't replay a loop of the last seconds
+    if(!x&&on){a.pause();a.removeAttribute('src');a.load();on=false;b.innerHTML='&#9654; play';say('stream went offline');}
+    // station just came up: one autoplay attempt
+    if(x&&!autoplayed){autoplayed=true;
+        fresh();
+        a.play().then(function(){on=true;b.innerHTML='&#9632; stop';say('live');})
+                .catch(function(){say('');});}
+}
+function probe(){
+    // status.txt is published by the stream script on state change -
+    // same-origin fetch, no CORS/media-buffer guesswork
+    fetch('status.txt?t='+Date.now(),{cache:'no-store'})
+    .then(function(r){return r.text();})
+    .then(function(t){setLive(t.trim()==='LIVE');})
+    .catch(function(){});
+}
+probe(); setInterval(probe,5000);
+a.addEventListener('waiting',function(){if(on){b.innerHTML='&#9203; buffering&hellip;';say('buffering...');}});
+a.addEventListener('playing',function(){retry=0;b.innerHTML='&#9632; stop';say('live');});
+function reconnect(){a.pause();fresh();a.play().catch(function(){});}
+// self-heal: reconnect only when the connection is truly dead -
+// no playback progress AND no download activity for 15s (cloudflare
+// holds 200 headers on a dead tunnel). timeupdate alone can stall
+// briefly on live streams in firefox, so require both signals silent.
+var lastAct=Date.now();
+['timeupdate','progress','playing','canplay'].forEach(function(e){
+    a.addEventListener(e,function(){lastAct=Date.now();});
+});
+setInterval(function(){
+    if(!on||a.paused)return;
+    if(Date.now()-lastAct<15000)return;
+    if(a.readyState>=3){lastAct=Date.now();return;} // buffered data left, still playing
+    if(++retry>3){say('reloading...');location.reload();return;}
+    b.innerHTML='&#9203; reconnecting&hellip;';
+    say('reconnecting...');
+    reconnect();
+},4000);
+b.onclick=function(){
+    if(!on){
+        if(!live){say('stream is offline');return;}
+        // always re-load src - discards any buffered audio from a
+        // previous session and starts from the live position
+        fresh();
+        a.play();b.innerHTML='&#9203; buffering&hellip;';say('connecting...');on=true;
+    }
+    else{a.pause();b.innerHTML='&#9654; play';say('stopped');on=false;}
+};
+</script>
+<small>the URL above works in any browser or media player (VLC, mpv, ffplay, etc.)</small>
+<small>VLC mobile: Menu &rarr; Stream &rarr; paste URL</small>
+<small>not playing? refresh this page</small>
+<small>any audio errors? refresh the page and press play</small>
+<p style="color:#4f4;font-weight:bold">We broadccast when I feel like it so if you ain't hearing anything that means I ain't doing anything!</p>
+</body>
+</html>
+EOF
+    for _ in 1 2; do
+        resp=$(curl -sS --max-time 15 -H "Authorization: Bearer $(cat "$KEYFILE")" \
+            -F "index.html=@$page;type=text/html" \
+            https://neocities.org/api/upload)
+        echo "$resp" | grep -q success && break
+        sleep 3
+    done
+    if echo "$resp" | grep -q success; then
+        echo "Landing   : https://0hex01.neocities.org/  (updated)"
+    else
+        dbg "page upload failed: $resp"
+        echo "Neocities : upload failed: $resp"
+    fi
+    rm -f "$page"
+}
+
+publish_status() {
+    # status.txt on neocities - the page reads it same-origin for the
+    # LIVE/OFFLINE lamp (browser-side stream probes are unreliable)
+    [ -f "$KEYFILE" ] || return 0
+    curl -sS --max-time 15 -H "Authorization: Bearer $(cat "$KEYFILE")" \
+        -F "status.txt=@-;type=text/plain" \
+        https://neocities.org/api/upload <<<"$1" >/dev/null 2>&1
+}
+
+start_tunnel() {
+    # named tunnel via ~/.cloudflared/config.yml - permanent hostname,
+    # no URL rotation, no quick-tunnel rate limits
+    TUN_URL="https://radio.primarymail.org"
+    : >"$CF_LOG"
+    "$CFD" tunnel --no-autoupdate run >>"$CF_LOG" 2>&1 &
+    CFD_PID=$!
+    for _ in $(seq 1 30); do
+        grep -q 'Registered tunnel connection' "$CF_LOG" && break
+        kill -0 "$CFD_PID" 2>/dev/null || break
+        sleep 0.5
+    done
+    if kill -0 "$CFD_PID" 2>/dev/null && grep -q 'Registered tunnel connection' "$CF_LOG"; then
+        dbg "named tunnel up: $TUN_URL"
+        echo "Public    : $TUN_URL/0hex01.mp3  (permanent)"
+        publish_page
+    else
+        dbg "tunnel start FAILED - see $CF_LOG"
+        echo "Public    : tunnel failed to connect - see $CF_LOG"
+    fi
+}
+
+# virtual sink all audio plays into; stays pinned at 100%
+TAP_ID=$(pactl load-module module-null-sink \
+    sink_name=stream_tap \
+    sink_properties=device.description=Stream_Tap 2>>"$LOG")
+case "$TAP_ID" in ''|*[!0-9]*) dbg "FATAL: stream_tap sink load failed"; echo "FATAL: could not create stream_tap sink" >&2; exit 1 ;; esac
+dbg "stream_tap loaded (module $TAP_ID)"
+
+# copy tap audio to the real sound card so you still hear it locally
+# (skipped when STREAM_NOSPK=1 - e.g. started via stream-nospk)
+LOOP_ID=""
+if [ "$STREAM_NOSPK" != 1 ]; then
+    LOOP_ID=$(pactl load-module module-loopback \
+        source=stream_tap.monitor \
+        sink="$REAL" \
+        latency_msec=50 adjust_time=10 2>>"$LOG")
+    [ -n "$LOOP_ID" ] && dbg "speaker loopback loaded (module $LOOP_ID)" \
+        || dbg "WARNING: speaker loopback load failed - no local audio"
+fi
+
+pactl set-sink-volume stream_tap 100%
+ALLFLAG=/tmp/stream-all.flag
+
+if [ "$STREAM_ALL" = 1 ]; then
+    touch "$ALLFLAG"
+    pactl set-default-sink stream_tap
+else
+    # VLC-only mode (default): apps stay on the sound card locally,
+    # only VLC-named sink-inputs get routed into the tap
+    rm -f "$ALLFLAG"
+    pactl set-default-sink "$REAL"
+fi
+
+app_name() {
+    pactl list sink-inputs | awk -v n="Sink Input #$1" '
+        $0 == n {f=1; next}
+        /^Sink Input/ {f=0}
+        f && /application.name/ {print $0; exit}'
+}
+app_is_vlc() { app_name "$1" | grep -qi vlc; }
+
+# enforce routing:
+#  all-mode : every app input -> stream_tap
+#  vlc-only : VLC inputs -> tap; non-VLC inputs -> kicked OFF tap back to
+#             the real card (stream-restore would otherwise park browser
+#             audio on the stream). pacat keep-alive + broadcast inputs
+#             are left alone.
+route_inputs() {
+    local tapidx bcidx
+    tapidx=$(pactl list short sinks | awk '$2=="stream_tap"{print $1}')
+    bcidx=$(pactl list short sinks | awk '$2=="broadcast"{print $1}')
+    pactl list short sink-inputs | while read -r idx sink _cl drv _rest; do
+        [ "$drv" = "protocol-native.c" ] || continue
+        if [ -f "$ALLFLAG" ]; then
+            { [ "$sink" != "$tapidx" ] && [ "$sink" != "$bcidx" ]; } && \
+                { pactl move-sink-input "$idx" stream_tap 2>/dev/null && \
+                  dbg "route(all): input $idx -> stream_tap"; }
+        elif [ "$sink" = "$tapidx" ]; then
+            app_is_vlc "$idx" || app_name "$idx" | grep -qi pacat || \
+                { pactl move-sink-input "$idx" "$REAL" 2>/dev/null && \
+                  dbg "route(vlc-only): input $idx kicked to $REAL"; }
+        elif [ "$sink" != "$bcidx" ]; then
+            app_is_vlc "$idx" && { pactl move-sink-input "$idx" stream_tap 2>/dev/null && \
+                  dbg "route(vlc-only): input $idx -> stream_tap"; }
+        fi
+    done
+}
+
+route_inputs
+
+# broadcast bus: mixes app audio + mic; VLC captures this, so the mic is
+# streamed but NEVER sent to your speakers (no feedback loop)
+BCAST_ID=$(pactl load-module module-null-sink \
+    sink_name=broadcast \
+    sink_properties=device.description=Broadcast 2>>"$LOG")
+case "$BCAST_ID" in ''|*[!0-9]*) dbg "FATAL: broadcast sink load failed"; echo "FATAL: could not create broadcast sink" >&2; exit 1 ;; esac
+dbg "broadcast sink loaded (module $BCAST_ID)"
+
+# app audio into the broadcast bus
+APPSLOOP_ID=$(pactl load-module module-loopback \
+    source=stream_tap.monitor \
+    sink=broadcast \
+    latency_msec=50 adjust_time=10 2>>"$LOG")
+[ -n "$APPSLOOP_ID" ] && dbg "apps->broadcast loopback loaded (module $APPSLOOP_ID)" \
+    || dbg "WARNING: apps->broadcast loopback failed - stream will get nothing"
+
+# mic into the broadcast bus (not to speakers - avoids feedback)
+# prefer a plugged-in external mic (usb/headset), else the default
+# source; STREAM_MIC=<source> pins a specific one
+MIC=${STREAM_MIC:-}
+[ -z "$MIC" ] && MIC=$(pactl list short sources | \
+    awk '$2 !~ /[.]monitor$/ && tolower($2) ~ /usb/ {print $2; exit}')
+[ -z "$MIC" ] && MIC=$(pactl list short sources | \
+    awk '$2 !~ /[.]monitor$/ && tolower($2) ~ /headset|headphone/ {print $2; exit}')
+[ -z "$MIC" ] && MIC=$(pactl get-default-source)
+case "$MIC" in
+    *.monitor) MIC=$(pactl list short sources | awk '!/\.monitor/ {print $2}' | head -1) ;;
+esac
+MICLOOP_ID=""
+HPLOOP_ID=""
+if [ -n "$MIC" ] && [ "$STREAM_MICOFF" != 1 ]; then
+    MICLOOP_ID=$(pactl load-module module-loopback \
+        source="$MIC" \
+        sink=broadcast \
+        latency_msec=30 2>>"$LOG")
+    [ -n "$MICLOOP_ID" ] && dbg "mic loopback loaded (module $MICLOOP_ID, src $MIC)" \
+        || dbg "WARNING: mic loopback failed (src $MIC)"
+    # STREAM_MICHP=1: also monitor the mic locally - headphones required
+    if [ "$STREAM_MICHP" = 1 ]; then
+        HPLOOP_ID=$(pactl load-module module-loopback \
+            source="$MIC" sink="$REAL" latency_msec=30 2>>"$LOG")
+        [ -n "$HPLOOP_ID" ] && dbg "mic monitor loopback loaded (module $HPLOOP_ID)" \
+            || dbg "WARNING: mic monitor loopback failed"
+    fi
+elif [ -z "$MIC" ]; then
+    dbg "no mic source found"
+else
+    dbg "mic skipped (STREAM_MICOFF)"
+fi
+
+# STREAM_MICHP=<sink>: monitor mic + app audio to that sink (e.g. BT headset)
+if [ -n "$STREAM_MICHP" ] && [ -n "$MIC" ]; then
+    pactl load-module module-loopback source="$MIC" sink="$STREAM_MICHP" \
+        latency_msec=30 2>>"$LOG" && echo "monitoring  : mic -> $STREAM_MICHP"
+    pactl load-module module-loopback source=stream_tap.monitor \
+        sink="$STREAM_MICHP" latency_msec=50 2>>"$LOG" \
+        && echo "monitoring  : apps -> $STREAM_MICHP"
+fi
+
+# STREAM_PHONE=1 (stream-phone cold start): route the bluetooth call in
+if [ "$STREAM_PHONE" = 1 ]; then
+    PHONESRC=$(pactl list short sources | awk '/bluez_source.*handsfree/ {print $2; exit}')
+    PHONESINK=$(pactl list short sinks | awk '/bluez_sink.*handsfree/ {print $2; exit}')
+    [ -n "$PHONESRC" ] && pactl load-module module-loopback \
+        source="$PHONESRC" sink=broadcast latency_msec=30 2>>"$LOG" \
+        && echo "call audio  : $PHONESRC -> broadcast"
+    [ -n "$PHONESINK" ] && [ -n "$MIC" ] && pactl load-module module-loopback \
+        source="$MIC" sink="$PHONESINK" latency_msec=30 2>>"$LOG" \
+        && echo "your voice  : $MIC -> phone"
+    [ -n "$PHONESRC" ] && pactl load-module module-loopback \
+        source="$PHONESRC" sink="$REAL" latency_msec=30 2>>"$LOG" \
+        && echo "monitoring  : call -> $REAL (use headphones)"
+    [ -z "$PHONESRC" ] && echo "phone       : no hands-free source (pair phone first)"
+fi
+
+# guard: snap tap/broadcast back to 100% on a cheap timer - doing this
+# per subscribe-event flooded PA with transactions and caused ~1s stalls.
+# Also re-runs route_inputs as a safety net: if a 'new' event raced the
+# router (or stream-restore re-parked an input after we moved it), the
+# poll heals the misroute within 4s instead of leaving it stuck.
+( while sleep 4; do
+      pactl set-sink-volume stream_tap 100% 2>/dev/null
+      pactl set-sink-volume broadcast 100% 2>/dev/null
+      route_inputs
+  done ) &
+GUARD_PID=$!
+
+# router: act immediately on NEW sink-inputs. PA's stream-restore would
+# route VLC's next track back to the real card and kill the stream; it
+# also parks browser/system inputs on the tap from old saved prefs.
+( pactl subscribe | while read -r ev; do
+      case "$ev" in
+      *"'new' on sink-input"*) route_inputs ;; esac
+  done ) &
+ROUTE_PID=$!
+
+# keep-alive: a permanent silent input stops PulseAudio suspending the tap
+# between songs - otherwise the monitor dies and drops every listener
+cat /dev/zero | pacat --raw --rate=44100 --format=s16le --channels=2 \
+    --device=stream_tap 2>/dev/null &
+SILENCE_PID=$!
+
+# STREAM_GUI=1: open a VLC playlist window - its audio routes into the
+# tap automatically via the vlc-only router. First playlist item is a
+# 1s silent wav so the window always opens with something queued.
+# NO --one-instance: handoff goes to whatever vlc owns the dbus name
+# (the headless encoder or a dying instance = window never opens).
+# Pause/stop here only silences the stream (keep-alive pacat), never cuts it.
+GUI_PID=""
+if [ "$STREAM_GUI" = 1 ]; then
+    [ -f /tmp/stream-silence.wav ] || python3 - <<'PY' 2>/dev/null
+import wave
+w = wave.open('/tmp/stream-silence.wav', 'wb')
+w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
+w.writeframes(b'\0' * (44100 * 4)); w.close()
+PY
+    gargs=(/tmp/stream-silence.wav)
+    [ -n "$STREAM_FILE" ] && gargs+=("file://$STREAM_FILE")
+    # LAN web remote on :8090 (browser/VLC-remote apps), password is the
+    # shared remote-radio token. Skipped when no token file exists.
+    if [ -s ~/.remote-radio-token ]; then
+        gargs+=(--extraintf http --http-host 0.0.0.0 --http-port 8090
+                --http-password "$(cat ~/.remote-radio-token)")
+    fi
+    vlc "${gargs[@]}" >/dev/null 2>&1 &
+    GUI_PID=$!
+    echo "$GUI_PID" > /tmp/stream-gui.pid
+fi
+
+if [ "$STREAM_ALL" = 1 ]; then
+    echo "Capturing : broadcast.monitor = ALL desktop audio + mic (locked at 100%)"
+else
+    echo "Capturing : broadcast.monitor = VLC + mic only (stream-all for everything)"
+fi
+if [ "$STREAM_NOSPK" = 1 ]; then
+    echo "Speakers  : disconnected (STREAM_NOSPK)"
+else
+    echo "Speakers  : $REAL via loopback (apps only, no mic = no feedback)"
+fi
+echo "Mic       : ${MIC:-none found - stream carries apps only}"
+echo "Stream    : http://$IP:8081/0hex01.mp3"
+echo "Local     : http://localhost:8081/0hex01.mp3"
+echo "Bitrate   : ${BITRATE}k  |  Ctrl+C to stop and restore audio"
+echo
+
+: >"$VLC_LOG"
+cvlc -q \
+    "pulse://broadcast.monitor" \
+    --sout "#transcode{acodec=mp3,ab=${BITRATE},channels=2,samplerate=44100}:http{mux=mp3,dst=:${PORT}/0hex01.mp3,name='0hex01 Radio'}" \
+    --sout-keep 2>>"$VLC_LOG" &
+VLC_PID=$!
+dbg "encoder spawned (pid $VLC_PID) - vlc log: $VLC_LOG"
+
+# wait for the HTTP server to actually bind before opening the tunnel;
+# bail loudly if VLC fails (e.g. port already in use). Check LISTEN
+# state - an mp3 stream never "finishes" so a data curl always exits 28
+bound=0
+for _ in $(seq 1 20); do
+    ss -ltn | grep -q ":$PORT " && { bound=1; break; }
+    kill -0 "$VLC_PID" 2>/dev/null || break
+    sleep 0.5
+done
+if [ "$bound" != 1 ]; then
+    echo "FATAL: VLC encoder never bound :$PORT - is something else on it?" >&2
+    dbg "FATAL: encoder never bound :$PORT"
+    exit 1
+fi
+
+# fan-out relay on :8081 - listeners connect here (tunnel + LAN), it owns
+# the client registry so the listener count is exact and disconnects are
+# detected on the first failed write
+RELAY_PID=""
+RELAY=$(command -v stream-relay 2>/dev/null)
+[ -z "$RELAY" ] && [ -x "$HOME/bin/stream-relay" ] && RELAY="$HOME/bin/stream-relay"
+if [ -n "$RELAY" ]; then
+    "$RELAY" >/tmp/stream-relay.log 2>&1 &
+    RELAY_PID=$!
+    dbg "relay spawned (pid $RELAY_PID) on :8081"
+else
+    echo "warning: stream-relay not found - listeners get :$PORT directly"
+fi
+
+# lamp semantics: LIVE = the station is on-air and pressing play will
+# work (encoder bound + alive) - NOT whether audio is flowing right now
+STATUS=LIVE; publish_status LIVE; dbg "status lamp -> LIVE (startup)"
+
+# prerecorded file: loop it straight into the broadcast sink (not
+# stream_tap) so it is ONLY streamed - never heard through the speakers
+if [ -n "$FILE" ]; then
+    PULSE_SINK=broadcast cvlc --loop --play-and-exit "$FILE" >/dev/null 2>&1 &
+    PLAY_PID=$!
+    echo "Playing   : $FILE (looping, stream only - silent locally)"
+fi
+
+if [ -x "$CFD" ]; then
+    start_tunnel
+
+    # watchdog: restart the tunnel if it dies or goes stale, republish page
+    (
+        while sleep 12; do
+            restart=0
+            kill -0 "$CFD_PID" 2>/dev/null || { restart=1; dbg "watchdog: cloudflared pid $CFD_PID dead"; }
+            # listener count comes from stream-relay's client registry -
+            # exact, instant; socket guessing can't tell dead conns apart
+            c=$(cat /tmp/stream-listeners 2>/dev/null); c=${c:-0}
+            if [ "$c" != "${NLIST:-x}" ]; then
+                NLIST=$c; printf '\r\033[Klisteners: %s' "$c"
+            fi
+            if [ "$restart" = 0 ] && [ -n "$TUN_URL" ]; then
+                # probe a TERMINATING request (instant 404), not the
+                # infinite stream - proves edge->origin round-trip
+                # without leaking a still-downloading conn
+                fails=0
+                for _ in 1 2 3; do
+                    code=$(curl -s -o /dev/null -w '%{http_code}' \
+                        --max-time 5 "$TUN_URL/404check" 2>/dev/null)
+                    dbg "watchdog: tunnel probe http $code"
+                    [ "${code:-000}" -ge 200 ] && [ "${code:-000}" -lt 500 ] && break
+                    fails=$((fails + 1))
+                    sleep 1
+                done
+                [ "$fails" = 3 ] && { restart=1; dbg "watchdog: 3 failed probes"; }
+            fi
+            if [ "$restart" = 1 ]; then
+                echo "[watchdog] tunnel down - restarting"
+                dbg "watchdog: restarting tunnel (old url $TUN_URL)"
+                kill "$CFD_PID" 2>/dev/null
+                sleep 2
+                start_tunnel
+            fi
+            c=$(cat /tmp/stream-listeners 2>/dev/null); c=${c:-0}
+            if [ "$c" != "${NLIST:-x}" ]; then
+                NLIST=$c; printf '\r\033[Klisteners: %s' "$c"
+            fi
+            # LIVE/OFFLINE lamp: encoder alive + bound = on-air
+            newst=OFFLINE
+            ss -ltn | grep -q ":$PORT " && kill -0 "$VLC_PID" 2>/dev/null && newst=LIVE
+            if [ "$newst" != "$STATUS" ]; then
+                STATUS=$newst
+                publish_status "$STATUS"
+                dbg "status lamp -> $STATUS"
+            fi
+        done
+    ) &
+    WD_PID=$!
+else
+    echo "Public    : no cloudflared at $CFD - LAN only"
+fi
+echo
+
+wait "$VLC_PID"
+rc=$?
+dbg "encoder exited rc=$rc - shutting down"

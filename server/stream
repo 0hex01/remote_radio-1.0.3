@@ -1,0 +1,96 @@
+#!/bin/bash
+# 0hex01 RADIO - stream whatever the VLC GUI plays (pause-safe).
+#
+# Starts the PulseAudio rig (stream-mix, mic off) and opens a VLC
+# playlist window. VLC's audio routes into stream_tap -> broadcast,
+# a keep-alive silence feed keeps the encoder running even while VLC
+# is paused or stopped - listeners never get cut off.
+#
+# Usage: stream              open VLC window, build playlist, press play
+#        stream file.mp3     queue a file into the VLC playlist
+#        stream -h           all commands
+
+# NOTE - routing, not muting: "speakers off"/"mic off" are done ONLY by
+# loading or unloading PulseAudio loopbacks. Never mute or unmute VLC,
+# sink-inputs, or sources: VLC feeds the broadcast, so muting it mutes
+# the stream for every listener. This must always stay routing-based.
+
+case "$1" in
+    -h|--help|help)
+        cat <<'EOF'
+0hex01 RADIO - commands
+
+  STREAMING (every command ends attached to a live listener count;
+  Ctrl+C in that terminal stops the stream via stream-off)
+  ----------------------------------------------------------------
+  stream              open VLC window; build playlist, press play =
+                      on-air + speakers. pause/stop = silence on-air,
+                      never a cutout
+  stream file.mp3     queue a file into the VLC playlist
+  stream-mix          same rig, mic ON the stream by default, no VLC
+                      window (use any player)
+  stream-off          stop everything and restore audio
+
+  SPEAKERS
+  ----------------------------------------------------------------
+  stream-nospk        disconnect laptop speakers - stream keeps broadcasting
+  stream-spk          speakers back on
+
+  MIC / ALL AUDIO (PulseAudio rig)
+  ----------------------------------------------------------------
+  stream-micon        mic -> stream (not speakers, no feedback)
+  stream-micoff       mic off
+  stream-michp        mic -> stream + headphones (monitor yourself -
+                      HEADPHONES REQUIRED or you get feedback)
+  stream-all          ALL desktop audio -> stream, not just VLC
+
+  URLS
+  ----------------------------------------------------------------
+  listener page       https://0hex01.neocities.org/
+  direct stream       https://radio.primarymail.org/0hex01.mp3
+
+  logs: /tmp/stream.log  /tmp/stream-vlc.log  /tmp/stream-cloudflared.log
+EOF
+        exit 0 ;;
+esac
+
+FILE=""
+[ -f "$1" ] && FILE=$(readlink -f "$1")
+
+# already running: just enqueue the file into the playlist window
+if pactl list short sinks | grep -q '^.*broadcast'; then
+    if [ -n "$FILE" ]; then
+        GPID=$(cat /tmp/stream-gui.pid 2>/dev/null)
+        dbus-send --session --type=method_call \
+            --dest="org.mpris.MediaPlayer2.vlc${GPID:+.instance$GPID}" \
+            /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player.OpenUri \
+            string:"file://$FILE" >/dev/null 2>&1 \
+            && echo "playing: $FILE" \
+            || echo "could not reach the VLC window - drop the file in manually"
+    else
+        echo "stream already running"
+    fi
+    # rig up but no playlist window? open one - vlc output routes in
+    if ! pgrep -f 'vlc /tmp/stream-silence.wav' >/dev/null 2>&1; then
+        [ -f /tmp/stream-silence.wav ] || python3 -c "import wave;w=wave.open('/tmp/stream-silence.wav','wb');w.setnchannels(2);w.setsampwidth(2);w.setframerate(44100);w.writeframes(b'\0'*176400);w.close()" 2>/dev/null
+        vargs=(/tmp/stream-silence.wav)
+        [ -s ~/.remote-radio-token ] && vargs+=(--extraintf http \
+            --http-host 0.0.0.0 --http-port 8090 \
+            --http-password "$(cat ~/.remote-radio-token)")
+        vlc "${vargs[@]}" >/dev/null 2>&1 &
+        echo $! >/tmp/stream-gui.pid
+    fi
+    # attach to the live listener count; Ctrl+C stops the stream
+    # (only on a real terminal - the API spawns this detached)
+    if [ -t 1 ]; then
+        trap 'stream-off; exit 0' INT
+        n=x
+        while sleep 2; do
+            c=$(cat /tmp/stream-listeners 2>/dev/null); c=${c:-0}
+            [ "$c" != "$n" ] && { n=$c; printf '\r\033[Klisteners: %s' "$c"; }
+        done
+    fi
+fi
+
+# cold start: mix rig (mic off) + VLC playlist window
+STREAM_MICOFF=1 STREAM_GUI=1 STREAM_FILE="$FILE" exec stream-mix

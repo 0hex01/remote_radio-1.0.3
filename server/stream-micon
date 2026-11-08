@@ -1,0 +1,86 @@
+#!/bin/bash
+# Mic on: loads mic->broadcast loopback (streamed, NOT to speakers).
+# GUI-vlc mode up : switches to mix mode (mic needs the PulseAudio rig).
+# Nothing running : starts stream-mix in THIS terminal - mic is on by default.
+# Ends attached to a live listener count; Ctrl+C stops the stream.
+
+# NOTE - routing, not muting: "speakers off"/"mic off" are done ONLY by
+# loading or unloading PulseAudio loopbacks. Never mute or unmute VLC,
+# sink-inputs, or sources: VLC feeds the broadcast, so muting it mutes
+# the stream for every listener. This must always stay routing-based.
+
+attach() {
+    # rig up but no playlist window? open one - vlc output routes in
+    if ! pgrep -f 'vlc /tmp/stream-silence.wav' >/dev/null 2>&1; then
+        [ -f /tmp/stream-silence.wav ] || python3 -c "import wave;w=wave.open('/tmp/stream-silence.wav','wb');w.setnchannels(2);w.setsampwidth(2);w.setframerate(44100);w.writeframes(b'\0'*176400);w.close()" 2>/dev/null
+        vlc /tmp/stream-silence.wav >/dev/null 2>&1 &
+        echo $! >/tmp/stream-gui.pid
+    fi
+    # only attach the live listener display on a real terminal; when the
+    # API spawns this detached there is no terminal and nothing to watch
+    [ -t 1 ] || return 0
+    echo "live - Ctrl+C stops the stream"
+    trap 'stream-off; exit 0' INT
+    # exact count from stream-relay's client registry
+    local n=x c
+    while sleep 2; do
+        c=$(cat /tmp/stream-listeners 2>/dev/null); c=${c:-0}
+        [ "$c" != "$n" ] && { n=$c; printf '\r\033[Klisteners: %s' "$c"; }
+    done
+}
+
+# GUI-vlc mode: --sout vlc WITHOUT the broadcast rig (the headless
+# encoder in mix mode also matches --sout - that's why the sink check)
+pgrep -f 'vlc .*--sout' >/dev/null 2>&1 && \
+    ! pactl list short sinks | grep -q '^.*broadcast' && \
+    stream-off >/dev/null 2>&1
+# nothing running: stream-mix defaults mic-on + playlist window
+pactl list short sinks | grep -q '^.*broadcast' || STREAM_GUI=1 exec stream-mix
+
+# USB first even if another mic is already live. An explicit STREAM_MIC
+# override wins; never mute hardware sources used by other applications.
+MIC=${STREAM_MIC:-}
+[ -z "$MIC" ] && MIC=$(pactl list short sources | \
+    awk '$2 !~ /[.]monitor$/ && tolower($2) ~ /usb/ {print $2; exit}')
+[ -z "$MIC" ] && MIC=$(pactl list short sources | \
+    awk '$2 !~ /[.]monitor$/ && tolower($2) ~ /headset|headphone/ {print $2; exit}')
+[ -z "$MIC" ] && MIC=$(pactl get-default-source)
+case "$MIC" in
+    *.monitor|"") MIC=$(pactl list short sources | awk '$2 !~ /[.]monitor$/ {print $2; exit}') ;;
+esac
+[ -z "$MIC" ] && { echo "no microphone source found" >&2; exit 1; }
+
+# Switch the broadcast feed before removing other mic loopbacks to avoid
+# interrupting listeners. Preserve the desktop and phone-call audio feeds.
+already=0
+stale=()
+while read -r id source; do
+    if [ "$source" = "$MIC" ]; then
+        already=1
+    else
+        stale+=("$id")
+    fi
+done < <(pactl list short modules | awk '
+    $2=="module-loopback" {
+        src=""; sink=""
+        for (i=3; i<=NF; i++) {
+            if ($i ~ /^source=/) src=substr($i,8)
+            if ($i ~ /^sink=/) sink=substr($i,6)
+        }
+        if (sink=="broadcast" && src !~ /[.]monitor$/ &&
+            src !~ /handsfree_audio_gateway/) print $1, src
+    }')
+if [ "$already" = 0 ]; then
+    id=$(pactl load-module module-loopback source="$MIC" sink=broadcast latency_msec=30) || {
+        echo "could not connect $MIC; existing mic feeds left intact" >&2
+        exit 1
+    }
+    [ -n "$id" ] || { echo "could not connect $MIC; existing mic feeds left intact" >&2; exit 1; }
+    echo "mic on ($MIC -> broadcast, module $id)"
+else
+    echo "mic already on ($MIC)"
+fi
+for id in "${stale[@]}"; do
+    pactl unload-module "$id" && echo "removed competing mic feed (module $id)"
+done
+attach

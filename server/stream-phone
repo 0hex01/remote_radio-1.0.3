@@ -1,0 +1,137 @@
+#!/bin/bash
+# stream-phone: broadcast a live phone call over Bluetooth HFP.
+# Does the whole BT side: powers the adapter, loads the PA bluetooth
+# module, connects the paired phone, waits for the hands-free nodes.
+#   call audio (their voice) -> broadcast : listeners hear the caller
+#   PC mic -> phone                       : caller hears you
+#   PC mic -> broadcast (stream-mix does) : listeners hear you too
+#   call audio -> local sink              : you hear the caller
+# HEADPHONES STRONGLY ADVISED: speakers near a live mic = feedback loop.
+# Cold-starts the mix rig (mic on + playlist window) if nothing is up.
+
+# NOTE - routing, not muting: "speakers off"/"mic off" are done ONLY by
+# loading or unloading PulseAudio loopbacks. Never mute or unmute VLC,
+# sink-inputs, or sources: VLC feeds the broadcast, so muting it mutes
+# the stream for every listener. This must always stay routing-based.
+
+MACFILE="$HOME/.stream-phone-mac"
+LOG=/tmp/stream-phone.log
+: >"$LOG"
+
+attach() {
+    # rig up but no playlist window? open one - vlc output routes in
+    if ! pgrep -f 'vlc /tmp/stream-silence.wav' >/dev/null 2>&1; then
+        [ -f /tmp/stream-silence.wav ] || python3 -c "import wave;w=wave.open('/tmp/stream-silence.wav','wb');w.setnchannels(2);w.setsampwidth(2);w.setframerate(44100);w.writeframes(b'\0'*176400);w.close()" 2>/dev/null
+        vlc /tmp/stream-silence.wav >/dev/null 2>&1 &
+        echo $! >/tmp/stream-gui.pid
+    fi
+    # only attach the live listener display on a real terminal; when the
+    # API spawns this detached there is no terminal and nothing to watch
+    [ -t 1 ] || return 0
+    echo "live - Ctrl+C stops the stream"
+    trap 'stream-off; exit 0' INT
+    # exact count from stream-relay's client registry
+    local n=x c
+    while sleep 2; do
+        c=$(cat /tmp/stream-listeners 2>/dev/null); c=${c:-0}
+        [ "$c" != "$n" ] && { n=$c; printf '\r\033[Klisteners: %s' "$c"; }
+    done
+}
+
+# ---------- bluetooth bring-up ----------
+
+echo -n "bluetooth   : "
+bluetoothctl power on >/dev/null 2>&1
+bluetoothctl show | grep -q 'Powered: yes' \
+    && echo "adapter up" || { echo "adapter FAILED to power on"; exit 1; }
+
+# PA bluetooth module (headset=ofono so calls get the HF profile)
+pactl list short modules | grep -q 'module-bluetooth-discover' || {
+    pactl load-module module-bluetooth-discover headset=ofono >/dev/null 2>&1 \
+        && echo "module      : bluetooth-discover loaded (ofono)" \
+        || echo "module      : load failed - needs: sudo apt install pulseaudio-module-bluetooth"
+}
+
+phone_nodes() {
+    pactl list short sources | awk '/bluez_source.*handsfree/ {s=$2}
+    END {if (s) print s}'
+}
+
+# already connected?
+MAC=""
+if [ -f "$MACFILE" ]; then
+    MAC=$(cat "$MACFILE")
+else
+    # first paired device wins; remember it for next time
+    MAC=$(bluetoothctl devices Paired | awk '{print $2; exit}')
+    [ -n "$MAC" ] && echo "$MAC" > "$MACFILE"
+fi
+
+if [ -z "$MAC" ]; then
+    echo "no paired phone - pair it once: bluetoothctl, then 'discoverable on'"
+    echo "and pair from the phone to STRIXBIAN. Then re-run stream-phone."
+    exit 1
+fi
+
+if ! bluetoothctl devices Connected | grep -q "$MAC"; then
+    echo -n "connecting  : $MAC ... "
+    bluetoothctl connect "$MAC" >/dev/null 2>&1
+    bluetoothctl devices Connected | grep -q "$MAC" && echo "connected" || echo "FAILED (is the phone in range?)"
+fi
+bluetoothctl devices Connected | grep -q "$MAC" || exit 1
+
+# wait for the hands-free audio nodes (SCO opens on connect / call start)
+echo -n "hands-free  : waiting for audio nodes"
+for _ in $(seq 1 15); do
+    PHONESRC=$(phone_nodes)
+    [ -n "$PHONESRC" ] && break
+    echo -n "."
+    sleep 1
+done
+echo
+PHONESRC=$(pactl list short sources | awk '/bluez_source.*handsfree/ {print $2; exit}')
+PHONESINK=$(pactl list short sinks | awk '/bluez_sink.*handsfree/ {print $2; exit}')
+if [ -z "$PHONESRC" ] || [ -z "$PHONESINK" ]; then
+    echo "hands-free  : no audio nodes - phone connected but call profile"
+    echo "didn't come up. Start the call on the phone and re-run."
+    exit 1
+fi
+echo "hands-free  : $PHONESRC"
+
+# ---------- stream side ----------
+
+# old GUI-vlc mode has no broadcast bus - restart into the rig.
+# STREAM_PHONE=1 tells stream-mix to wire the call loopbacks itself
+# once the broadcast sink exists (they can't load before it does)
+pgrep -f 'vlc .*--sout' >/dev/null 2>&1 && \
+    ! pactl list short sinks | grep -q '^.*broadcast' && \
+    { stream-off >/dev/null 2>&1; sleep 1; STREAM_PHONE=1 STREAM_GUI=1 exec stream-mix; }
+
+# nothing running: cold-start the rig (mic on by default, GUI window)
+pactl list short sinks | grep -q '^.*broadcast' || \
+    STREAM_PHONE=1 STREAM_GUI=1 exec stream-mix
+
+# call audio -> stream (caller's voice to listeners)
+pactl load-module module-loopback \
+    source="$PHONESRC" sink=broadcast latency_msec=30 >/dev/null \
+    && echo "call audio  : $PHONESRC -> broadcast"
+
+# PC mic -> phone (caller hears you; external mic preferred)
+MIC=$(pactl list short sources | awk '!/\.monitor|bluez/ {print $2}' | \
+      grep -iE 'usb|headset|headphone' | head -1)
+[ -z "$MIC" ] && MIC=$(pactl get-default-source)
+case "$MIC" in
+    *.monitor|*bluez*) MIC=$(pactl list short sources | \
+        awk '!/\.monitor|bluez/ {print $2}' | head -1) ;;
+esac
+pactl load-module module-loopback \
+    source="$MIC" sink="$PHONESINK" latency_msec=30 >/dev/null \
+    && echo "your voice  : $MIC -> phone"
+
+# call audio -> local output so you can hear the caller
+REAL=$(pactl list short sinks | grep -vE 'stream_tap|broadcast|bluez' | awk '{print $2}' | head -1)
+[ -n "$REAL" ] && pactl load-module module-loopback \
+    source="$PHONESRC" sink="$REAL" latency_msec=30 >/dev/null \
+    && echo "monitoring  : call -> $REAL  (USE HEADPHONES)"
+
+attach

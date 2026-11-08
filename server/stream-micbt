@@ -1,0 +1,90 @@
+#!/bin/bash
+# stream-micbt: stream a Bluetooth headset mic (and hear the desk in it).
+#   BT mic -> broadcast        : listeners hear you
+#   BT mic -> BT headphones    : you hear yourself
+#   app audio -> BT headphones : you hear meetings/desk through the buds
+# Safe to run while streaming (just adds loopbacks) or on its own
+# (cold-starts the rig with GUI window, BT mic pre-selected).
+# Override device pick: STREAM_MICBT=<bluez_source> stream-micbt
+
+# NOTE - routing, not muting: "speakers off"/"mic off" are done ONLY by
+# loading or unloading PulseAudio loopbacks. Never mute or unmute VLC,
+# sink-inputs, or sources: VLC feeds the broadcast, so muting it mutes
+# the stream for every listener. This must always stay routing-based.
+
+MACFILE="$HOME/.stream-phone-mac"
+
+attach() {
+    if ! pgrep -f 'vlc /tmp/stream-silence.wav' >/dev/null 2>&1; then
+        [ -f /tmp/stream-silence.wav ] || python3 -c "import wave;w=wave.open('/tmp/stream-silence.wav','wb');w.setnchannels(2);w.setsampwidth(2);w.setframerate(44100);w.writeframes(b'\0'*176400);w.close()" 2>/dev/null
+        vlc /tmp/stream-silence.wav >/dev/null 2>&1 &
+        echo $! >/tmp/stream-gui.pid
+    fi
+    # only attach the live listener display on a real terminal; when the
+    # API spawns this detached there is no terminal and nothing to watch
+    [ -t 1 ] || return 0
+    echo "live - Ctrl+C stops the stream"
+    trap 'stream-off; exit 0' INT
+    local n=x c
+    while sleep 2; do
+        c=$(cat /tmp/stream-listeners 2>/dev/null); c=${c:-0}
+        [ "$c" != "$n" ] && { n=$c; printf '\r\033[Klisteners: %s' "$c"; }
+    done
+}
+
+# ---------- find the headset ----------
+
+# BT source = the headset mic. Prefer anything that isn't the remembered
+# phone MAC, since handsfree_audio_gateway on the phone belongs to calls.
+PHONEMAC=$(cat "$MACFILE" 2>/dev/null | tr ':.' '_')
+find_src() {
+    pactl list short sources | awk '/bluez_source/ {print $2}' | \
+        grep -v "$PHONEMAC" | head -1
+}
+BTSRC=${STREAM_MICBT:-}
+[ -z "$BTSRC" ] && BTSRC=$(find_src)
+[ -z "$BTSRC" ] && BTSRC=$(pactl list short sources | \
+    awk '/bluez_source/ {print $2}' | head -1)
+
+# connected headset stuck in A2DP (no mic)? flip card to headset profile
+if [ -z "$BTSRC" ]; then
+    for card in $(pactl list cards | awk '/Name: bluez_card\./ {print $2}'); do
+        pactl set-card-profile "$card" handsfree_head_unit 2>/dev/null
+        BTSRC=$(find_src)
+        [ -n "$BTSRC" ] && break
+    done
+fi
+[ -z "$BTSRC" ] && { echo "no bluetooth mic source - connect the headset first"; exit 1; }
+
+# matching sink (same device) for the monitor feeds
+BTMAC=$(echo "$BTSRC" | grep -oE '[0-9A-F]{2}_[0-9A-F]{2}_[0-9A-F]{2}_[0-9A-F]{2}_[0-9A-F]{2}_[0-9A-F]{2}')
+BTSINK=$(pactl list short sinks | awk '/bluez_sink/ {print $2}' | grep "$BTMAC" | head -1)
+[ -z "$BTSINK" ] && BTSINK=$(pactl list short sinks | awk '/bluez_sink/ {print $2}' | head -1)
+
+echo "bluetooth mic : $BTSRC"
+[ -n "$BTSINK" ] && echo "bluetooth out : $BTSINK"
+
+# ---------- stream side ----------
+
+# old GUI-vlc mode has no broadcast bus - restart into the rig
+pgrep -f 'vlc .*--sout' >/dev/null 2>&1 && \
+    ! pactl list short sinks | grep -q '^.*broadcast' && \
+    { stream-off >/dev/null 2>&1; sleep 1; \
+      STREAM_MIC="$BTSRC" STREAM_MICHP="$BTSINK" STREAM_GUI=1 exec stream-mix; }
+
+# nothing running: cold-start the rig, BT mic pre-selected
+pactl list short sinks | grep -q '^.*broadcast' || \
+    STREAM_MIC="$BTSRC" STREAM_MICHP="$BTSINK" STREAM_GUI=1 exec stream-mix
+
+# rig already up: add the loopbacks in place
+pactl load-module module-loopback source="$BTSRC" sink=broadcast \
+    latency_msec=30 >/dev/null && echo "stream      : BT mic -> broadcast"
+[ -n "$BTSINK" ] && {
+    pactl load-module module-loopback source="$BTSRC" sink="$BTSINK" \
+        latency_msec=30 >/dev/null && echo "monitoring  : mic -> headset"
+    pactl load-module module-loopback source=stream_tap.monitor \
+        sink="$BTSINK" latency_msec=50 >/dev/null \
+        && echo "monitoring  : apps -> headset"
+}
+
+attach

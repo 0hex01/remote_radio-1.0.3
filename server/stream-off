@@ -1,0 +1,49 @@
+#!/bin/bash
+# Stop the stream: signals the running stream/stream-mix so its cleanup
+# trap runs, then sweeps leftovers in case it was already half-dead.
+# Covers both modes: GUI-vlc (--sout) and the PulseAudio pipeline.
+
+# -o = oldest = the stream main; exclude our own pid (stream-off's own
+# cmdline matches the pattern too)
+# NOTE - routing, not muting: "speakers off"/"mic off" are done ONLY by
+# loading or unloading PulseAudio loopbacks. Never mute or unmute VLC,
+# sink-inputs, or sources: VLC feeds the broadcast, so muting it mutes
+# the stream for every listener. This must always stay routing-based.
+
+main=$(pgrep -of 'usr/local/bin/stream' 2>/dev/null | grep -vx $$)
+
+if [ -n "$main" ]; then
+    kill -INT "$main" 2>/dev/null
+    for _ in 1 2 3 4 5 6; do
+        kill -0 "$main" 2>/dev/null || break
+        sleep 0.5
+    done
+    kill -0 "$main" 2>/dev/null && kill -TERM "$main" 2>/dev/null
+    sleep 1
+fi
+
+# sweep leftovers (crashed stream, stray helpers)
+pkill -f 'cloudflared tunnel' 2>/dev/null
+pkill -f 'bin/stream-relay' 2>/dev/null
+rm -f /tmp/stream-listeners 2>/dev/null
+pkill -f 'vlc .*--sout' 2>/dev/null        # the stream-launched GUI vlc
+pkill -f 'pulse://broadcast.monitor' 2>/dev/null
+pkill -f 'pulse://stream_tap.monitor' 2>/dev/null
+pkill -f 'pacat.*device=stream_tap' 2>/dev/null
+pkill -f 'cvlc --loop --play-and-exit' 2>/dev/null
+pkill -x pactl 2>/dev/null               # orphan subscribe routers
+rm -f /tmp/stream-all.flag 2>/dev/null
+
+# Leave application mute settings intact; remove only stream-owned plumbing.
+for m in $(pactl list short modules | \
+           awk '/loopback|null-sink/ && /stream_tap|broadcast|bluez/ {print $1}'); do
+    pactl unload-module "$m" 2>/dev/null
+done
+
+# restore default sink to a real device
+REAL=$(pactl list short sinks | grep -vE 'stream_tap|broadcast' | awk '{print $2}' | head -1)
+[ -n "$REAL" ] && pactl set-default-sink "$REAL" 2>/dev/null
+
+pactl list short sinks | grep -qE 'stream_tap|broadcast' && \
+    echo "warning: stream sinks still present" || \
+    echo "stream off - audio restored to $REAL"

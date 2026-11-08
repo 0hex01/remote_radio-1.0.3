@@ -1,0 +1,47 @@
+#!/bin/bash
+# Mic off: unloads every loopback fed by a real input source
+# (mic -> broadcast AND mic -> monitor/headphones). Apps keep streaming.
+# GUI-vlc mode up / nothing running : starts mix mode with the mic off.
+# Ends attached to a live listener count; Ctrl+C stops the stream.
+
+# NOTE - routing, not muting: "speakers off"/"mic off" are done ONLY by
+# loading or unloading PulseAudio loopbacks. Never mute or unmute VLC,
+# sink-inputs, or sources: VLC feeds the broadcast, so muting it mutes
+# the stream for every listener. This must always stay routing-based.
+
+attach() {
+    # rig up but no playlist window? open one - vlc output routes in
+    if ! pgrep -f 'vlc /tmp/stream-silence.wav' >/dev/null 2>&1; then
+        [ -f /tmp/stream-silence.wav ] || python3 -c "import wave;w=wave.open('/tmp/stream-silence.wav','wb');w.setnchannels(2);w.setsampwidth(2);w.setframerate(44100);w.writeframes(b'\0'*176400);w.close()" 2>/dev/null
+        vlc /tmp/stream-silence.wav >/dev/null 2>&1 &
+        echo $! >/tmp/stream-gui.pid
+    fi
+    # only attach the live listener display on a real terminal; when the
+    # API spawns this detached there is no terminal and nothing to watch
+    [ -t 1 ] || return 0
+    echo "live - Ctrl+C stops the stream"
+    trap 'stream-off; exit 0' INT
+    # exact count from stream-relay's client registry
+    local n=x c
+    while sleep 2; do
+        c=$(cat /tmp/stream-listeners 2>/dev/null); c=${c:-0}
+        [ "$c" != "$n" ] && { n=$c; printf '\r\033[Klisteners: %s' "$c"; }
+    done
+}
+
+pgrep -f 'vlc .*--sout' >/dev/null 2>&1 && \
+    ! pactl list short sinks | grep -q '^.*broadcast' && \
+    stream-off >/dev/null 2>&1
+pactl list short sinks | grep -q '^.*broadcast' || { STREAM_MICOFF=1 STREAM_GUI=1 exec stream-mix; }
+
+ids=$(pactl list short modules | \
+      awk '/module-loopback/ && !/source=[^ ]*\.monitor/ {print $1}')
+
+if [ -z "$ids" ]; then
+    echo "no mic loopback found - mic already off"
+else
+    for id in $ids; do
+        pactl unload-module "$id" && echo "mic off (unloaded module $id)"
+    done
+fi
+attach

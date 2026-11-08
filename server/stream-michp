@@ -1,0 +1,62 @@
+#!/bin/bash
+# Headset mode: mic -> broadcast (streamed) AND mic -> output device
+# so you hear yourself. ONLY use with headphones plugged in - through
+# speakers this creates a feedback loop. stream-micoff disables both.
+# Ends attached to a live listener count; Ctrl+C stops the stream.
+
+# NOTE - routing, not muting: "speakers off"/"mic off" are done ONLY by
+# loading or unloading PulseAudio loopbacks. Never mute or unmute VLC,
+# sink-inputs, or sources: VLC feeds the broadcast, so muting it mutes
+# the stream for every listener. This must always stay routing-based.
+
+attach() {
+    # only attach the live listener display on a real terminal; when the
+    # API spawns this detached there is no terminal and nothing to watch
+    [ -t 1 ] || return 0
+    echo "live - Ctrl+C stops the stream"
+    trap 'stream-off; exit 0' INT
+    declare -A P=()
+    local k v n=x c
+    while read -r k v; do P[$k]=$v; done < <(
+        ss -tniH 'sport = :8080' | awk '/^ESTAB/{k=$NF} {for(i=1;i<=NF;i++) if($i ~ /^bytes_acked:/){gsub("bytes_acked:","",$i);print k,$i}}')
+    while sleep 5; do
+        c=0
+        while read -r k v; do
+            [ -n "$k" ] && [ -n "${P[$k]:-}" ] && [ "${P[$k]}" -lt "$v" ] && c=$((c+1))
+            P[$k]=$v
+        done < <(ss -tniH 'sport = :8080' | awk '/^ESTAB/{k=$NF} {for(i=1;i<=NF;i++) if($i ~ /^bytes_acked:/){gsub("bytes_acked:","",$i);print k,$i}}')
+        [ "$c" != "$n" ] && { n=$c; echo "[$(date +%H:%M:%S)] listeners: $c"; }
+    done
+}
+
+# GUI-vlc mode or nothing at all: stream-mix starts in headset mode
+pgrep -f 'vlc .*--sout' >/dev/null 2>&1 && \
+    ! pactl list short sinks | grep -q '^.*broadcast' && stream-off >/dev/null 2>&1
+pactl list short sinks | grep -q '^.*broadcast' || { STREAM_MICHP=1 exec stream-mix; }
+
+REAL=$(pactl list short sinks | grep -vE 'stream_tap|broadcast' | awk '{print $2}' | head -1)
+[ -z "$REAL" ] && REAL=$(pactl get-default-sink)
+
+# prefer a headset/USB mic over the built-in one
+MIC=$(pactl list short sources | awk '!/\.monitor/ {print $2}' | \
+      grep -iE 'usb|headset|headphone' | head -1)
+[ -z "$MIC" ] && MIC=$(pactl get-default-source)
+case "$MIC" in
+    *.monitor) MIC=$(pactl list short sources | awk '!/\.monitor/ {print $2}' | head -1) ;;
+esac
+[ -z "$MIC" ] && { echo "no microphone source found"; exit 1; }
+
+# mic -> broadcast (if not already)
+pactl list short modules | \
+    awk '/module-loopback/ && /sink=broadcast/ && !/source=stream_tap\.monitor/' | \
+    grep -q . || \
+    pactl load-module module-loopback source="$MIC" sink=broadcast latency_msec=30
+
+# mic -> headphones for monitoring (if not already)
+pactl list short modules | grep -F "source=$MIC sink=$REAL" | grep -q . || \
+    pactl load-module module-loopback source="$MIC" sink="$REAL" latency_msec=30
+
+echo "headset mic on: $MIC"
+echo "  -> broadcast (stream) + $REAL (you hear yourself)"
+echo "  headphones required! 'stream-micoff' to kill the mic"
+attach

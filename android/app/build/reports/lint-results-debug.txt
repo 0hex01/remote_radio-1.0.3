@@ -1,0 +1,350 @@
+/home/user/CascadeProjects/remote_radio/android/app/src/main/AndroidManifest.xml:5: Warning: READ_EXTERNAL_STORAGE is deprecated (and is not granted) when targeting Android 13+. If you need to query or interact with MediaStore or media files on the shared storage, you should instead use one or more new storage permissions: READ_MEDIA_IMAGES, READ_MEDIA_VIDEO or READ_MEDIA_AUDIO. [ScopedStorage]
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "ScopedStorage":
+   Scoped storage is enforced on Android 10+ (or Android 11+ if using
+   requestLegacyExternalStorage). In particular, WRITE_EXTERNAL_STORAGE will
+   no longer provide write access to all files; it will provide the equivalent
+   of READ_EXTERNAL_STORAGE instead.
+
+   As of Android 13, if you need to query or interact with MediaStore or media
+   files on the shared storage, you should be using instead one or more new
+   storage permissions:
+   * android.permission.READ_MEDIA_IMAGES
+   * android.permission.READ_MEDIA_VIDEO
+   * android.permission.READ_MEDIA_AUDIO
+
+   and then add maxSdkVersion="33" to the older permission. See the developer
+   guide for how to do this:
+   https://developer.android.com/about/versions/13/behavior-changes-13#granula
+   r-media-permissions
+
+   The MANAGE_EXTERNAL_STORAGE permission can be used to manage all files, but
+   it is rarely necessary and most apps on Google Play are not allowed to use
+   it. Most apps should instead migrate to use scoped storage. To modify or
+   delete files, apps should request write access from the user as described
+   at https://goo.gle/android-mediastore-createwriterequest.
+
+   To learn more, read these resources: Play policy:
+   https://goo.gle/policy-storage-help Allowable use cases:
+   https://goo.gle/policy-storage-usecases
+
+   https://goo.gle/android-storage-usecases
+
+/home/user/CascadeProjects/remote_radio/android/app/build.gradle:34: Warning: A newer version of androidx.core:core-ktx than 1.12.0 is available: 1.19.1 [GradleDependency]
+    implementation 'androidx.core:core-ktx:1.12.0'
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/build.gradle:35: Warning: A newer version of androidx.appcompat:appcompat than 1.6.1 is available: 1.8.0 [GradleDependency]
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/build.gradle:36: Warning: A newer version of com.google.android.material:material than 1.11.0 is available: 1.14.0 [GradleDependency]
+    implementation 'com.google.android.material:material:1.11.0'
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/build.gradle:37: Warning: A newer version of androidx.constraintlayout:constraintlayout than 2.1.4 is available: 2.2.2 [GradleDependency]
+    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/build.gradle:40: Warning: A newer version of androidx.recyclerview:recyclerview than 1.3.2 is available: 1.4.0 [GradleDependency]
+    implementation 'androidx.recyclerview:recyclerview:1.3.2'
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "GradleDependency":
+   This detector looks for usages of libraries where the version you are using
+   is not the current stable release. Using older versions is fine, and there
+   are cases where you deliberately want to stick with an older version.
+   However, you may simply not be aware that a more recent version is
+   available, and that is what this lint check helps find.
+
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/values/strings.xml:5: Warning: Formatting %d followed by words ("selected"): This should probably be a plural rather than a string [PluralsCandidate]
+    <string name="selected_count">%1$d selected (folders include nested songs)</string>
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "PluralsCandidate":
+   This lint check looks for potential errors in internationalization where
+   you have translated a message which involves a quantity and it looks like
+   other parts of the string may need grammatical changes.
+
+   For example, rather than something like this:
+     <string name="try_again">Try again in %d seconds.</string>
+   you should be using a plural:
+      <plurals name="try_again">
+           <item quantity="one">Try again in %d second</item>
+           <item quantity="other">Try again in %d seconds</item>
+       </plurals>
+   This will ensure that in other languages the right set of translations are
+   provided for the different quantity classes.
+
+   (This check depends on some heuristics, so it may not accurately determine
+   whether a string really should be a quantity. You can use tools:ignore to
+   filter out false positives.
+
+   https://developer.android.com/guide/topics/resources/string-resource.html#Plurals
+
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:405: Warning: It will always be more efficient to use more specific change events if you can. Rely on notifyDataSetChanged as a last resort. [NotifyDataSetChanged]
+        musicAdapter.notifyDataSetChanged()
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "NotifyDataSetChanged":
+   The RecyclerView adapter's onNotifyDataSetChanged method does not specify
+   what about the data set has changed, forcing any observers to assume that
+   all existing items and structure may no longer be valid. `LayoutManager`s
+   will be forced to fully rebind and relayout all visible views.
+
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/values/strings.xml:2: Warning: The resource R.string.app_name appears to be unused [UnusedResources]
+    <string name="app_name">0hex01 Remote</string>
+            ~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "UnusedResources":
+   Unused resources make applications larger and slow down builds.
+
+
+   The unused resource check can ignore tests. If you want to include
+   resources that are only referenced from tests, consider packaging them in a
+   test source set instead.
+
+   You can include test sources in the unused resource check by setting the
+   system property lint.unused-resources.include-tests =true, and to exclude
+   them (usually for performance reasons), use
+   lint.unused-resources.exclude-tests =true.
+   ,
+
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/drawable/ic_launcher.xml:2: Warning: The application adaptive icon is missing a monochrome tag [MonochromeLauncherIcon]
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+^
+
+   Explanation for issues of type "MonochromeLauncherIcon":
+   If android:roundIcon and android:icon are both in your manifest, you must
+   either remove the reference to android:roundIcon if it is not needed; or,
+   supply the monochrome icon in the drawable defined by the android:roundIcon
+   and android:icon attribute.
+
+   For example, if android:roundIcon and android:icon are both in the
+   manifest, a launcher might choose to use android:roundIcon over
+   android:icon to display the adaptive app icon. Therefore, your themed
+   application iconwill not show if your monochrome attribute is not also
+   specified in android:roundIcon.
+
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:71: Warning: Buttons in button bars should be borderless; use style="?android:attr/buttonBarButtonStyle" (and ?android:attr/buttonBarStyle on the parent) [ButtonStyle]
+            <Button
+             ~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:79: Warning: Buttons in button bars should be borderless; use style="?android:attr/buttonBarButtonStyle" (and ?android:attr/buttonBarStyle on the parent) [ButtonStyle]
+            <Button
+             ~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:198: Warning: Buttons in button bars should be borderless; use style="?android:attr/buttonBarButtonStyle" (and ?android:attr/buttonBarStyle on the parent) [ButtonStyle]
+            <Button
+             ~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:206: Warning: Buttons in button bars should be borderless; use style="?android:attr/buttonBarButtonStyle" (and ?android:attr/buttonBarStyle on the parent) [ButtonStyle]
+            <Button
+             ~~~~~~
+
+   Explanation for issues of type "ButtonStyle":
+   Button bars typically use a borderless style for the buttons. Set the
+   style="?android:attr/buttonBarButtonStyle" attribute on each of the
+   buttons, and set style="?android:attr/buttonBarStyle" on the parent layout
+
+   https://d.android.com/r/studio-ui/designer/material/dialogs
+
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:49: Warning: Missing autofillHints attribute [Autofill]
+        <EditText
+         ~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:57: Warning: Missing autofillHints attribute [Autofill]
+        <EditText
+         ~~~~~~~~
+
+   Explanation for issues of type "Autofill":
+   Specify an autofillHints attribute when targeting SDK version 26 or higher
+   or explicitly specify that the view is not important for autofill. Your app
+   can help an autofill service classify the data correctly by providing the
+   meaning of each view that could be autofillable, such as views representing
+   usernames, passwords, credit card fields, email addresses, etc.
+
+   The hints can have any value, but it is recommended to use predefined
+   values like 'username' for a username or 'creditCardNumber' for a credit
+   card number. For a list of all predefined autofill hint constants, see the
+   AUTOFILL_HINT_ constants in the View reference at
+   https://developer.android.com/reference/android/view/View.html.
+
+   You can mark a view unimportant for autofill by specifying an
+   importantForAutofill attribute on that view or a parent view. See
+   https://developer.android.com/reference/android/view/View.html#setImportant
+   ForAutofill(int).
+
+   https://developer.android.com/guide/topics/text/autofill.html
+
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:124: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+        statusText.text = "Connecting..."
+                           ~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:137: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                        statusText.text = "Connected"
+                                           ~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:144: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+                        statusText.text = "Connection failed ($code)"
+                                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:144: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                        statusText.text = "Connection failed ($code)"
+                                           ~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:154: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+                    statusText.text = "Error: ${error.javaClass.simpleName}"
+                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:154: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                    statusText.text = "Error: ${error.javaClass.simpleName}"
+                                       ~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:156: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                    playbackState.text = "Unable to reach server"
+                                          ~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:168: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            statusText.text = "Disconnected"
+                               ~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:170: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            listenersText.text = "Listeners: --"
+                                  ~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:201: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+                            listenersText.text = "Listeners: $listeners (${if (active) "LIVE" else "OFFLINE"})"
+                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:201: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                            listenersText.text = "Listeners: $listeners (${if (active) "LIVE" else "OFFLINE"})"
+                                                  ~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:207: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                        statusText.text = "Disconnected"
+                                           ~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:404: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+        if (!connected) playbackState.text = "Connect before using playlist controls"
+                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:410: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            playbackState.text = "Connect before playing selected music"
+                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:415: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            playbackState.text = "Select a song or folder first"
+                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:435: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            playbackState.text = "Connect before using playlist controls"
+                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:460: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                                statusText.text = "Authentication failed"
+                                                   ~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:471: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+                        playlistCount.text = "Playlist: ${result.optInt("count", 0)} tracks"
+                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:471: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                        playlistCount.text = "Playlist: ${result.optInt("count", 0)} tracks"
+                                              ~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:471: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                        playlistCount.text = "Playlist: ${result.optInt("count", 0)} tracks"
+                                                                                    ~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:472: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+                        playbackState.text = "${result.optString("playback", "Stopped")} · " +
+                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:472: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+                        playbackState.text = "${result.optString("playback", "Stopped")} · " +
+                                             ^
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:488: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+                    playbackState.text = "Playlist error: ${error.message ?: error.javaClass.simpleName}"
+                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:488: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                    playbackState.text = "Playlist error: ${error.message ?: error.javaClass.simpleName}"
+                                          ~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:558: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            text = "Open"
+                    ~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:575: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+                holder.nameText.text = "📁 ${item.dir.name}"
+                                       ~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/java/com/hex01/remoteradio/MainActivity.kt:582: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+                holder.nameText.text = "🎵 ${item.file.name}"
+                                       ~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "SetTextI18n":
+   When calling TextView#setText
+   * Never call Number#toString() to format numbers; it will not handle
+   fraction separators and locale-specific digits properly. Consider using
+   String#format with proper format specifications (%d or %f) instead.
+   * Do not pass a string literal (e.g. "Hello") to display text. Hardcoded
+   text can not be properly translated to other languages. Consider using
+   Android resource strings instead.
+   * Do not build messages by concatenating text chunks. Such messages can not
+   be properly translated.
+
+   https://developer.android.com/guide/topics/resources/localization.html
+
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:24: Warning: Hardcoded string "Not connected", should use @string resource [HardcodedText]
+            android:text="Not connected"
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:35: Warning: Hardcoded string "Listeners: --", should use @string resource [HardcodedText]
+            android:text="Listeners: --"
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:44: Warning: Hardcoded string "Server Settings", should use @string resource [HardcodedText]
+            android:text="Server Settings"
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:53: Warning: Hardcoded string "Server IP or domain (e.g., myserver.com)", should use @string resource [HardcodedText]
+            android:hint="Server IP or domain (e.g., myserver.com)"
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:61: Warning: Hardcoded string "Server auth token", should use @string resource [HardcodedText]
+            android:hint="Server auth token"
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:76: Warning: Hardcoded string "Connect", should use @string resource [HardcodedText]
+                android:text="Connect"
+                ~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:84: Warning: Hardcoded string "Disconnect", should use @string resource [HardcodedText]
+                android:text="Disconnect"
+                ~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:93: Warning: Hardcoded string "Stream Commands", should use @string resource [HardcodedText]
+            android:text="Stream Commands"
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:109: Warning: Hardcoded string "Stream", should use @string resource [HardcodedText]
+                android:text="Stream" />
+                ~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:116: Warning: Hardcoded string "Stream Off", should use @string resource [HardcodedText]
+                android:text="Stream Off" />
+                ~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:123: Warning: Hardcoded string "Mic On", should use @string resource [HardcodedText]
+                android:text="Mic On" />
+                ~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:130: Warning: Hardcoded string "Mic Off", should use @string resource [HardcodedText]
+                android:text="Mic Off" />
+                ~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:137: Warning: Hardcoded string "Mic + HP", should use @string resource [HardcodedText]
+                android:text="Mic + HP" />
+                ~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:144: Warning: Hardcoded string "No Speakers", should use @string resource [HardcodedText]
+                android:text="No Speakers" />
+                ~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:151: Warning: Hardcoded string "Speakers", should use @string resource [HardcodedText]
+                android:text="Speakers" />
+                ~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:158: Warning: Hardcoded string "Stream All", should use @string resource [HardcodedText]
+                android:text="Stream All" />
+                ~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:165: Warning: Hardcoded string "Phone", should use @string resource [HardcodedText]
+                android:text="Phone" />
+                ~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:172: Warning: Hardcoded string "BT Mic", should use @string resource [HardcodedText]
+                android:text="BT Mic" />
+                ~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:180: Warning: Hardcoded string "Playlist", should use @string resource [HardcodedText]
+            android:text="Playlist"
+            ~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:203: Warning: Hardcoded string "Browse PC Music", should use @string resource [HardcodedText]
+                android:text="Browse PC Music"
+                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:211: Warning: Hardcoded string "Back", should use @string resource [HardcodedText]
+                android:text="Back"
+                ~~~~~~~~~~~~~~~~~~~
+/home/user/CascadeProjects/remote_radio/android/app/src/main/res/layout/activity_main.xml:263: Warning: Hardcoded string "Playlist: -- tracks", should use @string resource [HardcodedText]
+            android:text="Playlist: -- tracks"
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "HardcodedText":
+   Hardcoding text attributes directly in layout files is bad for several
+   reasons:
+
+   * When creating configuration variations (for example for landscape or
+   portrait) you have to repeat the actual text (and keep it up to date when
+   making changes)
+
+   * The application cannot be translated to other languages by just adding
+   new translations for existing string resources.
+
+   There are quickfixes to automatically extract this hardcoded string into a
+   resource lookup.
+
+0 errors, 65 warnings

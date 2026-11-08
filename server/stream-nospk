@@ -1,0 +1,53 @@
+#!/bin/bash
+# Speakers off while streaming, or start without local playback.
+# Unload the stream_tap -> laptop output loopback; never mute VLC or the stream.
+# Nothing running : cold-starts playlist mode with speakers disconnected.
+# Ends attached to a live listener count; Ctrl+C stops the stream.
+
+# NOTE - routing, not muting: "speakers off"/"mic off" are done ONLY by
+# loading or unloading PulseAudio loopbacks. Never mute or unmute VLC,
+# sink-inputs, or sources: VLC feeds the broadcast, so muting it mutes
+# the stream for every listener. This must always stay routing-based.
+
+attach() {
+    # rig up but no playlist window? open one - vlc output routes in
+    if ! pgrep -f 'vlc /tmp/stream-silence.wav' >/dev/null 2>&1; then
+        [ -f /tmp/stream-silence.wav ] || python3 -c "import wave;w=wave.open('/tmp/stream-silence.wav','wb');w.setnchannels(2);w.setsampwidth(2);w.setframerate(44100);w.writeframes(b'\0'*176400);w.close()" 2>/dev/null
+        vlc /tmp/stream-silence.wav >/dev/null 2>&1 &
+        echo $! >/tmp/stream-gui.pid
+    fi
+    # only attach the live listener display on a real terminal; when the
+    # API spawns this detached there is no terminal and nothing to watch
+    [ -t 1 ] || return 0
+    echo "live - Ctrl+C stops the stream"
+    trap 'stream-off; exit 0' INT
+    # exact count from stream-relay's client registry
+    local n=x c
+    while sleep 2; do
+        c=$(cat /tmp/stream-listeners 2>/dev/null); c=${c:-0}
+        [ "$c" != "$n" ] && { n=$c; printf '\r\033[Klisteners: %s' "$c"; }
+    done
+}
+
+# The encoder also has --sout: distinguish the broadcast rig by its sink,
+# not by the presence of a VLC process. Keep tap -> broadcast untouched.
+if pactl list short sinks | awk '$2=="broadcast" {found=1} END {exit !found}'; then
+    ids=$(pactl list short modules | awk '
+        $2=="module-loopback" && /source=stream_tap[.]monitor/ &&
+        !/sink=(broadcast|bluez_sink[.])([[:space:]]|$)/ {print $1}')
+    if [ -z "$ids" ]; then
+        echo "streaming - laptop speakers already disconnected"
+    else
+        for id in $ids; do
+            pactl unload-module "$id" && echo "laptop speakers disconnected (module $id) - stream keeps running"
+        done
+    fi
+    attach
+fi
+
+if pgrep -f 'vlc .*--sout' >/dev/null 2>&1; then
+    echo "legacy VLC-only mode has no separate speaker route; use stream-mix" >&2
+    exit 1
+fi
+
+STREAM_NOSPK=1 exec stream

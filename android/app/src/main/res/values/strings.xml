@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">0hex01 Remote</string>
+    <string name="logo_description">0hex01 DEV logo</string>
+    <string name="selected_count_zero">No songs or folders selected</string>
+    <string name="selected_count">%1$d selected (folders include nested songs)</string>
+    <string name="play_selected">Play selected songs and folders</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="stop">Stop</string>
+    <string name="play_order">In order</string>
+    <string name="play_random">Random</string>
+    <string name="clear_playlist">Clear playlist</string>
+    <string name="playback_unknown">Playlist: not loaded</string>
+</resources>
