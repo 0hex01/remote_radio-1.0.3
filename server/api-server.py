@@ -186,10 +186,16 @@ class VlcPlayer:
         songs = self.songs()
         current = next((i for i, s in enumerate(songs) if s['current']), -1)
         state = st.findtext('state', 'stopped')
+        def num(tag):
+            try:
+                return float(st.findtext(tag) or 0)
+            except ValueError:
+                return 0.0
         return {'count': len(songs), 'tracks': [s['name'] for s in songs],
             'current': current,
             'playback': {'playing': 'Playing', 'paused': 'Paused',
                 'stopped': 'Stopped'}.get(state, state),
+            'position': num('time'), 'length': num('length'),
             # report VLC's actual shuffle state - matches the visible button
             'random': st.findtext('random', '0') in ('1', 'true')}
 
