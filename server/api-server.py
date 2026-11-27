@@ -106,22 +106,27 @@ def selected_music(selections):
         if not isinstance(entry, dict) or entry.get('type') not in ('file', 'directory'):
             raise ValueError('Invalid selection')
         raw_path = entry.get('path')
-        if entry['type'] == 'directory' and isinstance(raw_path, str) and raw_path.startswith('/'):
+        if isinstance(raw_path, str) and raw_path.startswith('/'):
             path = Path(raw_path).resolve()
-            if not path.is_dir():
-                raise ValueError('Not a music folder')
-            candidates = []
-            for base, dirs, names in os.walk(path, followlinks=False):
-                dirs[:] = [name for name in dirs if not (Path(base) / name).is_symlink()]
-                for name in names:
-                    item = Path(base) / name
-                    if item.suffix.lower() in AUDIO_EXTENSIONS:
-                        target = item.resolve()
-                        if target.is_file() and target.is_relative_to(path):
-                            candidates.append(target)
-                            if len(candidates) > MAX_TRACKS:
-                                raise ValueError('Folder contains too many songs')
-            candidates.sort(key=lambda item: str(item).casefold())
+            if entry['type'] == 'file':
+                if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
+                    raise ValueError('Not a supported audio file')
+                candidates = [path]
+            else:
+                if not path.is_dir():
+                    raise ValueError('Not a music folder')
+                candidates = []
+                for base, dirs, names in os.walk(path, followlinks=False):
+                    dirs[:] = [name for name in dirs if not (Path(base) / name).is_symlink()]
+                    for name in names:
+                        item = Path(base) / name
+                        if item.suffix.lower() in AUDIO_EXTENSIONS:
+                            target = item.resolve()
+                            if target.is_file() and target.is_relative_to(path):
+                                candidates.append(target)
+                                if len(candidates) > MAX_TRACKS:
+                                    raise ValueError('Folder contains too many songs')
+                candidates.sort(key=lambda item: str(item).casefold())
         else:
             path = music_path(raw_path)
             if entry['type'] == 'file':
@@ -422,8 +427,9 @@ def ensure_streaming_player():
 
 def list_music(path=''):
     try:
-        root = Path(MUSIC_DIR).resolve()
-        target = music_path(path) if path else root
+        absolute = path.startswith('/')
+        root = Path(path).resolve() if absolute else Path(MUSIC_DIR).resolve()
+        target = root if not path or absolute else music_path(path)
         if not target.is_dir():
             raise ValueError('Directory not found')
         directories = []
@@ -433,10 +439,16 @@ def list_music(path=''):
             if not resolved.is_relative_to(root):
                 continue
             if item.is_dir():
-                directories.append({'name': item.name, 'path': str(item.relative_to(root))})
+                if absolute:
+                    directories.append({'name': item.name, 'path': str(resolved)})
+                else:
+                    directories.append({'name': item.name, 'path': str(item.relative_to(root))})
             elif item.is_file() and item.suffix.lower() in AUDIO_EXTENSIONS:
-                relative = str(item.relative_to(root))
-                files.append({'name': item.name, 'path': str(item), 'relative_path': relative})
+                if absolute:
+                    files.append({'name': item.name, 'path': str(resolved), 'relative_path': str(resolved)})
+                else:
+                    relative = str(item.relative_to(root))
+                    files.append({'name': item.name, 'path': str(item), 'relative_path': relative})
         directories.sort(key=lambda entry: entry['name'].casefold())
         files.sort(key=lambda entry: entry['name'].casefold())
         return {'directories': directories, 'files': files, 'current_path': path}
