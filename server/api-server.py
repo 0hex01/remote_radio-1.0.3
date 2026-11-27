@@ -105,12 +105,9 @@ def selected_music(selections):
     for entry in selections:
         if not isinstance(entry, dict) or entry.get('type') not in ('file', 'directory'):
             raise ValueError('Invalid selection')
-        path = music_path(entry.get('path'))
-        if entry['type'] == 'file':
-            if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
-                raise ValueError('Not a supported audio file')
-            candidates = [path]
-        else:
+        raw_path = entry.get('path')
+        if entry['type'] == 'directory' and isinstance(raw_path, str) and raw_path.startswith('/'):
+            path = Path(raw_path).resolve()
             if not path.is_dir():
                 raise ValueError('Not a music folder')
             candidates = []
@@ -120,11 +117,32 @@ def selected_music(selections):
                     item = Path(base) / name
                     if item.suffix.lower() in AUDIO_EXTENSIONS:
                         target = item.resolve()
-                        if target.is_relative_to(root) and target.is_file():
+                        if target.is_file() and target.is_relative_to(path):
                             candidates.append(target)
                             if len(candidates) > MAX_TRACKS:
                                 raise ValueError('Folder contains too many songs')
-            candidates.sort(key=lambda item: str(item.relative_to(root)).casefold())
+            candidates.sort(key=lambda item: str(item).casefold())
+        else:
+            path = music_path(raw_path)
+            if entry['type'] == 'file':
+                if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
+                    raise ValueError('Not a supported audio file')
+                candidates = [path]
+            else:
+                if not path.is_dir():
+                    raise ValueError('Not a music folder')
+                candidates = []
+                for base, dirs, names in os.walk(path, followlinks=False):
+                    dirs[:] = [name for name in dirs if not (Path(base) / name).is_symlink()]
+                    for name in names:
+                        item = Path(base) / name
+                        if item.suffix.lower() in AUDIO_EXTENSIONS:
+                            target = item.resolve()
+                            if target.is_relative_to(root) and target.is_file():
+                                candidates.append(target)
+                                if len(candidates) > MAX_TRACKS:
+                                    raise ValueError('Folder contains too many songs')
+                candidates.sort(key=lambda item: str(item.relative_to(root)).casefold())
         for item in candidates:
             if item not in seen:
                 seen.add(item)
@@ -250,6 +268,44 @@ class VlcPlayer:
         if index is None or not 0 <= int(index) < len(songs):
             raise ValueError('Invalid track index')
         self.command(command='pl_play', id=songs[int(index)]['id'])
+        return self.status()
+
+    def delete(self, index):
+        songs = self.songs()
+        if index is None or not 0 <= int(index) < len(songs):
+            raise ValueError('Invalid track index')
+        self.command(command='pl_delete', id=songs[int(index)]['id'])
+        return self.status()
+
+    def move(self, src, dst):
+        songs = self.songs()
+        n = len(songs)
+        if src is None or dst is None or not (0 <= int(src) < n) or not (0 <= int(dst) < n):
+            raise ValueError('Invalid move range')
+        src, dst = int(src), int(dst)
+        if src == dst:
+            return self.status()
+        before = next((s for s in songs if s.get('current')), None)
+        if src < dst:
+            item = songs[src]
+            suffix = songs[dst + 1:]
+            remove = [item] + suffix
+            enqueue = [item] + suffix
+        else:
+            item = songs[src]
+            middle = songs[dst:src]
+            suffix = songs[src + 1:]
+            remove = middle + [item] + suffix
+            enqueue = [item] + middle + suffix
+        for s in remove:
+            self.command(command='pl_delete', id=s['id'])
+        for s in enqueue:
+            self.command(command='in_enqueue', input=s['uri'])
+        after = self.songs()
+        if before and not any(s.get('current') for s in after):
+            same = next((s for s in after if s['uri'] == before['uri']), None)
+            if same:
+                self.command(command='pl_play', id=same['id'])
         return self.status()
 
     def control(self, action):
@@ -606,7 +662,7 @@ class APIHandler(BaseHTTPRequestHandler):
                 data = json.loads(self.rfile.read(length))
                 action = data.get('action')
                 if action not in ('replace', 'clear', 'play', 'pause', 'stop', 'order', 'random',
-                                  'next', 'previous', 'add', 'queue', 'playat'):
+                                  'next', 'previous', 'add', 'queue', 'playat', 'delete', 'move'):
                     raise ValueError('Unknown playlist action')
                 files = selected_music(data.get('selections')) if action in ('replace', 'add') else None
                 with PLAYLIST_LOCK:
@@ -619,6 +675,10 @@ class APIHandler(BaseHTTPRequestHandler):
                         result = player.clear()
                     elif action == 'playat':
                         result = player.play_at(data.get('index'))
+                    elif action == 'delete':
+                        result = player.delete(data.get('index'))
+                    elif action == 'move':
+                        result = player.move(data.get('from'), data.get('to'))
                     else:
                         result = player.control(action)
                 logging.getLogger('remote-radio-api').info(
