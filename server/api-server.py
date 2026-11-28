@@ -17,6 +17,7 @@ TOKEN_FILE = os.path.expanduser('~/.remote-radio-token')
 PID_FILE = '/tmp/remote-radio-api.pid'
 VLC_PID_FILE = '/tmp/stream-gui.pid'
 MUSIC_DIR = os.path.expanduser('~/Music')
+MUSIC_ROOTS_FILE = os.path.expanduser('~/.config/mixer-2.1/music-roots.json')
 SILENCE_FILE = Path('/tmp/stream-silence.wav')
 AUDIO_EXTENSIONS = {'.mp3', '.wav', '.flac', '.ogg', '.m4a', '.aac', '.wma', '.opus'}
 MAX_TRACKS = 500
@@ -425,6 +426,29 @@ def ensure_streaming_player():
     raise RuntimeError('Stream and special VLC player did not become ready')
 
 
+def custom_music_roots():
+    try:
+        with open(MUSIC_ROOTS_FILE) as handle:
+            roots = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    result = []
+    seen = set()
+    for root in (roots[:50] if isinstance(roots, list) else []):
+        if not isinstance(root, dict):
+            continue
+        raw = root.get('path')
+        if not isinstance(raw, str) or not raw.startswith('/'):
+            continue
+        path = os.path.realpath(raw)
+        if path in seen or not os.path.isdir(path):
+            continue
+        seen.add(path)
+        result.append({'name': root.get('name') or os.path.basename(path) or path,
+                       'path': path})
+    return result
+
+
 def list_music(path=''):
     try:
         absolute = path.startswith('/')
@@ -432,6 +456,8 @@ def list_music(path=''):
         target = root if not path or absolute else music_path(path)
         if not target.is_dir():
             raise ValueError('Directory not found')
+        custom_roots = custom_music_roots() if not path else []
+        custom_paths = {item['path'] for item in custom_roots}
         directories = []
         files = []
         for item in target.iterdir():
@@ -439,6 +465,8 @@ def list_music(path=''):
             if not resolved.is_relative_to(root):
                 continue
             if item.is_dir():
+                if not path and str(resolved) in custom_paths:
+                    continue
                 if absolute:
                     directories.append({'name': item.name, 'path': str(resolved)})
                 else:
@@ -449,6 +477,8 @@ def list_music(path=''):
                 else:
                     relative = str(item.relative_to(root))
                     files.append({'name': item.name, 'path': str(item), 'relative_path': relative})
+        if not path:
+            directories.extend(custom_roots)
         directories.sort(key=lambda entry: entry['name'].casefold())
         files.sort(key=lambda entry: entry['name'].casefold())
         return {'directories': directories, 'files': files, 'current_path': path}
@@ -522,7 +552,7 @@ li.onclick=()=>{selTrack=(selTrack===i?-1:i);renderStatus(s)};
 queue.append(li)})}
 async function refresh(){try{renderStatus(await api('/api/playlist'))}catch(e){stat.textContent='playlist unavailable'}}
 async function load(){err.textContent='';try{const d=await api('/api/music'+(path?'/'+enc(path):''));
-list.innerHTML='';crumb.textContent='/'+(path||'');
+list.innerHTML='';crumb.textContent=path.startsWith('/')?path:'/'+(path||'');
 if(d.error)err.textContent=d.error;
 (d.directories||[]).forEach(x=>row('📁 '+x.name,'directory',x.path,true));
 (d.files||[]).forEach(x=>row('🎵 '+x.name,'file',x.relative_path,false))}catch(e){err.textContent='could not load folder'}}
