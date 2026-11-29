@@ -325,12 +325,13 @@ class VlcPlayer:
             st = ET.fromstring(self.request('status.xml'))
             if st.findtext('state') != 'playing':
                 self.command(command='pl_forceresume')
-                # nothing loaded - start the first queued song
-                st = ET.fromstring(self.request('status.xml'))
-                if st.findtext('state') != 'playing':
-                    songs = self.songs()
-                    if songs:
-                        self.command(command='pl_play', id=songs[0]['id'])
+            # resume the loaded song; if VLC is only playing the silence
+            # keep-alive (current < 0), start the first queued song
+            status = self.status()
+            if status['count'] and (status['playback'] != 'Playing' or status['current'] < 0):
+                songs = self.songs()
+                if songs:
+                    self.command(command='pl_play', id=songs[0]['id'])
         elif action == 'pause':
             self.command(command='pl_forcepause')
         elif action == 'stop':
@@ -714,7 +715,7 @@ class APIHandler(BaseHTTPRequestHandler):
                     raise ValueError('Unknown playlist action')
                 files = selected_music(data.get('selections')) if action in ('replace', 'add') else None
                 with PLAYLIST_LOCK:
-                    player = ensure_streaming_player() if action in ('replace', 'add') else VlcPlayer()
+                    player = ensure_streaming_player() if action in ('replace', 'add', 'play') else VlcPlayer()
                     if action == 'replace':
                         result = player.replace(files)
                     elif action == 'add':

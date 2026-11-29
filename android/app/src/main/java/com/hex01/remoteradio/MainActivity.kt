@@ -205,7 +205,7 @@ class MainActivity : AppCompatActivity() {
                         statusText.setBackgroundColor(0xFF4CAF27.toInt())
                         startStatusPoll()
                         updateSelectionCount()
-                        refreshPlaylist()
+                        playlistAction("play")
                     } else {
                         connected = false
                         statusText.text = "Connection failed ($code)"
