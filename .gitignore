@@ -2,5 +2,6 @@ android/.gradle/
 android/build/
 android/app/build/
 android/gradle-8.2/
+android/secrets.properties
 __pycache__/
 *.py[cod]

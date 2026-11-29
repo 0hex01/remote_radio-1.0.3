@@ -7,9 +7,19 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 
+def secretsProperties = new Properties()
+def secretsFile = rootProject.file('secrets.properties')
+if (secretsFile.exists()) {
+    secretsFile.withInputStream { secretsProperties.load(it) }
+}
+
 android {
     namespace 'com.hex01.remoteradio'
     compileSdk 34
+
+    buildFeatures {
+        buildConfig true
+    }
 
     defaultConfig {
         applicationId "com.hex01.remoteradio"
@@ -17,6 +27,10 @@ android {
         targetSdk 34
         versionCode 2
         versionName "1.0.1"
+        buildConfigField "String", "TRIXIE_TOKEN", "\"${secretsProperties.getProperty('TRIXIE_TOKEN', '')}\""
+        buildConfigField "String", "KODACHI_TOKEN", "\"${secretsProperties.getProperty('KODACHI_TOKEN', '')}\""
+        buildConfigField "String", "TRIXIE_SERVER", "\"${secretsProperties.getProperty('TRIXIE_SERVER', '')}\""
+        buildConfigField "String", "KODACHI_SERVER", "\"${secretsProperties.getProperty('KODACHI_SERVER', '')}\""
     }
 
     buildTypes {

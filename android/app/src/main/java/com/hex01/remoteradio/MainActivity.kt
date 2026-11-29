@@ -98,6 +98,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         findViewById<Button>(R.id.webRemoteBtn).setOnClickListener { toggleWebRemote() }
+        findViewById<Button>(R.id.trixieTokenBtn).setOnClickListener {
+            authToken.setText(BuildConfig.TRIXIE_TOKEN)
+            if (BuildConfig.TRIXIE_SERVER.isNotBlank()) serverIp.setText(BuildConfig.TRIXIE_SERVER)
+        }
+        findViewById<Button>(R.id.kodachiTokenBtn).setOnClickListener {
+            authToken.setText(BuildConfig.KODACHI_TOKEN)
+            if (BuildConfig.KODACHI_SERVER.isNotBlank()) serverIp.setText(BuildConfig.KODACHI_SERVER)
+        }
 
         musicAdapter = createMusicAdapter(emptyList())
         musicList.layoutManager = LinearLayoutManager(this)
