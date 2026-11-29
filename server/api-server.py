@@ -243,7 +243,10 @@ class VlcPlayer:
         else:
             for file in files:
                 self.command(command='in_enqueue', input=file.as_uri())
-        return self.status()
+        status = self.status()
+        if status['count'] and (status['playback'] != 'Playing' or status['current'] < 0):
+            return self.control('play')
+        return status
 
     def replace(self, files):
         """clear everything except the silence keep-alive, queue the files
