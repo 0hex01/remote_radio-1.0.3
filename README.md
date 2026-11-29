@@ -1,3 +1,8 @@
+<!--
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
+-->
 # 0hex01 Remote Radio
 
 Android app (API 26+) for remote control of the 0hex01 RADIO streaming system.

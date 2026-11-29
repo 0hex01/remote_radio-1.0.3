@@ -1,4 +1,7 @@
 #!/bin/bash
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
 # Mic on: loads mic->broadcast loopback (streamed, NOT to speakers).
 # GUI-vlc mode up : switches to mix mode (mic needs the PulseAudio rig).
 # Nothing running : starts stream-mix in THIS terminal - mic is on by default.

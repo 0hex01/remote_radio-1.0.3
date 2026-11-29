@@ -1,4 +1,7 @@
 #!/bin/bash
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
 # Headset mode: mic -> broadcast (streamed) AND mic -> output device
 # so you hear yourself. ONLY use with headphones plugged in - through
 # speakers this creates a feedback loop. stream-micoff disables both.

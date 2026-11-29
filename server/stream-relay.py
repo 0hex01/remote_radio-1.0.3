@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
 # stream-relay: one upstream conn from the encoder, fan-out to N listeners.
 # Owns the client registry -> exact, instant listener count at COUNT_FILE.
 # Injects ICY StreamTitle metadata (from VLC's MPRIS now-playing) for

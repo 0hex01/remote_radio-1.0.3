@@ -1,3 +1,9 @@
+/*
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
+*/
+
 package com.hex01.remoteradio
 
 import android.net.Uri

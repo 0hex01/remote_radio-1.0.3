@@ -1,4 +1,7 @@
 #!/bin/bash
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
 # Stream EVERYTHING (all desktop audio), not just VLC.
 # Needs the PulseAudio rig - switches to stream-mix if GUI-vlc mode is up.
 # If the stream is running: flips it to all-apps mode live.

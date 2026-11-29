@@ -1,4 +1,7 @@
 #!/bin/bash
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
 # Speakers off while streaming, or start without local playback.
 # Unload the stream_tap -> laptop output loopback; never mute VLC or the stream.
 # Nothing running : cold-starts playlist mode with speakers disconnected.

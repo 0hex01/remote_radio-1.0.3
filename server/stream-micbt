@@ -1,4 +1,7 @@
 #!/bin/bash
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
 # stream-micbt: stream a Bluetooth headset mic (and hear the desk in it).
 #   BT mic -> broadcast        : listeners hear you
 #   BT mic -> BT headphones    : you hear yourself

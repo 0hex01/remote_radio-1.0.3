@@ -1,4 +1,7 @@
 #!/bin/bash
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
 # Stream this PC's live audio output as MP3 over HTTP, always at 100%.
 #
 # How it works:

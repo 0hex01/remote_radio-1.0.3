@@ -1,4 +1,7 @@
 #!/bin/bash
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
 # Speakers back on while streaming by restoring the local speaker loopback.
 # Never change VLC's sink-input mute state or the broadcast route.
 # Nothing running : cold-starts playlist mode in THIS terminal.

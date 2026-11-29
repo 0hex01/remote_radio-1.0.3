@@ -1,4 +1,7 @@
 #!/bin/bash
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
 # 0hex01 RADIO - stream whatever the VLC GUI plays (pause-safe).
 #
 # Starts the PulseAudio rig (stream-mix, mic off) and opens a VLC

@@ -1,4 +1,7 @@
 #!/bin/bash
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
 # Mic off: unloads every loopback fed by a real input source
 # (mic -> broadcast AND mic -> monitor/headphones). Apps keep streaming.
 # GUI-vlc mode up / nothing running : starts mix mode with the mic off.

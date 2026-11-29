@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Creator - Michael McCLure
+# Maintainer - 0hex01
+# Email - inbox@primarymail.org
 # API server for remote control of 0hex01 RADIO from Android app.
 # Runs on port 8082 (separate from relay on 8081). Requires auth token.
 # Commands: stream, stream-off, stream-micon, stream-micoff, stream-michp,
