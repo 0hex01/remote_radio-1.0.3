@@ -22,6 +22,7 @@ VLC_PID_FILE = '/tmp/stream-gui.pid'
 MUSIC_DIR = os.path.expanduser('~/Music')
 MUSIC_ROOTS_FILE = os.path.expanduser('~/.config/mixer-2.1/music-roots.json')
 SILENCE_FILE = Path('/tmp/stream-silence.wav')
+LIVE_REMOTE_CUTOFF_FILE = '/tmp/0hex01-live-remote-cutoff'
 AUDIO_EXTENSIONS = {'.mp3', '.wav', '.flac', '.ogg', '.m4a', '.aac', '.wma', '.opus'}
 MAX_TRACKS = 500
 PLAYLIST_LOCK = threading.Lock()
@@ -87,6 +88,9 @@ def get_status():
         count = 0
     active = is_active()
     return {'listeners': count, 'active': active}
+
+def live_remote_cutoff():
+    return os.path.exists(LIVE_REMOTE_CUTOFF_FILE)
 
 def music_path(relative):
     if not isinstance(relative, str) or not relative or relative.startswith('/') or '\x00' in relative:
@@ -395,6 +399,23 @@ def playlist_player_if_available():
 
 
 def ensure_streaming_player():
+    if live_remote_cutoff():
+        # Cutoff on: playlist actions must not clear standby or start the rig.
+        # Only reuse an already-up player/sink; otherwise stay off until ON AIR.
+        if os.path.exists('/tmp/stream-standby'):
+            raise RuntimeError('Live remote cutoff is on')
+        player = playlist_player_if_available()
+        if player is not None and broadcast_sink_available():
+            return player
+        if broadcast_sink_available():
+            subprocess.run(['/home/user/CascadeProjects/0hex01-radio/bin/stream-gui'],
+                           timeout=40)
+            player = playlist_player_if_available()
+            if (player is not None and broadcast_sink_available()
+                    and not os.path.exists('/tmp/stream-standby')):
+                return player
+        raise RuntimeError('Live remote cutoff is on')
+
     # Any real playlist action means we're going back on-air - clear the
     # standby flag set by a GUI disconnect.
     try:
