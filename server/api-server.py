@@ -398,8 +398,8 @@ def playlist_player_if_available():
         return None
 
 
-def ensure_streaming_player():
-    if live_remote_cutoff():
+def ensure_streaming_player(force_on_air=False):
+    if live_remote_cutoff() and not force_on_air:
         # Cutoff on: playlist actions must not clear standby or start the rig.
         # Only reuse an already-up player/sink; otherwise stay off until ON AIR.
         if os.path.exists('/tmp/stream-standby'):
@@ -732,11 +732,11 @@ class APIHandler(BaseHTTPRequestHandler):
                 data = json.loads(self.rfile.read(length))
                 action = data.get('action')
                 if action not in ('replace', 'clear', 'play', 'pause', 'stop', 'order', 'random',
-                                  'next', 'previous', 'add', 'queue', 'playat', 'delete', 'move'):
+                                  'next', 'previous', 'add', 'queue', 'playat', 'delete', 'move', 'onair'):
                     raise ValueError('Unknown playlist action')
                 files = selected_music(data.get('selections')) if action in ('replace', 'add') else None
                 with PLAYLIST_LOCK:
-                    player = ensure_streaming_player() if action in ('replace', 'add', 'play') else VlcPlayer()
+                    player = ensure_streaming_player(force_on_air=(action == 'onair')) if action in ('replace', 'add', 'play', 'onair') else VlcPlayer()
                     if action == 'replace':
                         result = player.replace(files)
                     elif action == 'add':
@@ -749,6 +749,8 @@ class APIHandler(BaseHTTPRequestHandler):
                         result = player.delete(data.get('index'))
                     elif action == 'move':
                         result = player.move(data.get('from'), data.get('to'))
+                    elif action == 'onair':
+                        result = player.control('play')
                     else:
                         result = player.control(action)
                 logging.getLogger('remote-radio-api').info(
