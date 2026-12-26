@@ -25,8 +25,8 @@ android {
         applicationId "com.hex01.remoteradio"
         minSdk 26
         targetSdk 34
-        versionCode 3
-        versionName "1.0.2"
+        versionCode 4
+        versionName "1.0.3"
         buildConfigField "String", "TRIXIE_TOKEN", "\"${secretsProperties.getProperty('TRIXIE_TOKEN', '')}\""
         buildConfigField "String", "KODACHI_TOKEN", "\"${secretsProperties.getProperty('KODACHI_TOKEN', '')}\""
         buildConfigField "String", "TRIXIE_SERVER", "\"${secretsProperties.getProperty('TRIXIE_SERVER', '')}\""

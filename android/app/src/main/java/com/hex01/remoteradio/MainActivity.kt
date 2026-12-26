@@ -244,6 +244,7 @@ class MainActivity : AppCompatActivity() {
     private fun startStatusPoll() {
         statusJob?.cancel()
         statusJob = CoroutineScope(Dispatchers.IO).launch {
+            var failures = 0
             while (connected) {
                 try {
                     val token = authToken.text.toString().trim()
@@ -252,22 +253,32 @@ class MainActivity : AppCompatActivity() {
                         .url(url)
                         .header("Authorization", "Bearer $token")
                         .build()
-                    val response = client.newCall(request).execute()
-                    if (response.isSuccessful) {
-                        val json = JSONObject(response.body?.string() ?: "{}")
-                        val listeners = json.optInt("listeners", 0)
-                        val active = json.optBoolean("active", false)
-                        runOnUiThread {
-                            listenersText.text = "Listeners: $listeners (${if (active) "LIVE" else "OFFLINE"})"
+                    client.newCall(request).execute().use { response ->
+                        if (response.isSuccessful) {
+                            failures = 0
+                            val json = JSONObject(response.body?.string() ?: "{}")
+                            val listeners = json.optInt("listeners", 0)
+                            val active = json.optBoolean("active", false)
+                            runOnUiThread {
+                                statusText.text = "Connected"
+                                statusText.setBackgroundColor(0xFF4CAF27.toInt())
+                                listenersText.text = "Listeners: $listeners (${if (active) "LIVE" else "OFFLINE"})"
+                            }
                         }
                     }
                 } catch (e: IOException) {
-                    connected = false
-                    runOnUiThread {
-                        statusText.text = "Disconnected"
-                        statusText.setBackgroundColor(0xFFF44336.toInt())
+                    if (++failures >= 20) {
+                        connected = false
+                        runOnUiThread {
+                            statusText.text = "Disconnected"
+                            statusText.setBackgroundColor(0xFFF44336.toInt())
+                        }
+                        break
                     }
-                    break
+                    runOnUiThread {
+                        statusText.text = "Reconnecting… ($failures)"
+                        statusText.setBackgroundColor(0xFFFFA726.toInt())
+                    }
                 }
                 delay(3000)
             }
