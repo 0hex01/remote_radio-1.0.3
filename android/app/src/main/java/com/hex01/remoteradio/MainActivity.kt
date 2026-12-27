@@ -29,6 +29,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +46,11 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
+
+    companion object {
+        @Volatile private var connected = false
+        private var statusJob: Job? = null
+    }
 
     private lateinit var serverIp: EditText
     private lateinit var authToken: EditText
@@ -67,11 +73,9 @@ class MainActivity : AppCompatActivity() {
     private val playlistClient = client.newBuilder()
         .readTimeout(150, TimeUnit.SECONDS)
         .build()
-    private var statusJob: Job? = null
-    private var connected = false
+    private var currentPath = ""
     private var musicFiles = mutableListOf<MusicFile>()
     private var directories = mutableListOf<MusicDirectory>()
-    private var currentPath = ""
     private val selectedMusic = linkedMapOf<String, PlaylistSelection>()
     private lateinit var musicAdapter: MusicAdapter
 
@@ -153,7 +157,16 @@ class MainActivity : AppCompatActivity() {
             }
         })
         updateSelectionCount()
-        if (serverIp.text.isNotBlank() && authToken.text.isNotBlank()) connect()
+        if (serverIp.text.isNotBlank() && authToken.text.isNotBlank()) {
+            if (connected) {
+                statusText.text = "Connected"
+                statusText.setBackgroundColor(0xFF4CAF27.toInt())
+                updateSelectionCount()
+                startStatusPoll()
+            } else {
+                connect()
+            }
+        }
     }
 
     private fun apiBase(): String {
@@ -247,6 +260,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun disconnect() {
+        android.util.Log.w("RemoteRadio", "disconnect() called")
         connected = false
         statusJob?.cancel()
         stopService(Intent(this, RemoteService::class.java))
@@ -286,9 +300,12 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
                     android.util.Log.e("RemoteRadio", "status poll failed: ${e.javaClass.simpleName}: ${e.message}")
                     if (++failures >= 20) {
+                        android.util.Log.w("RemoteRadio", "20 consecutive poll failures - disconnecting")
                         connected = false
                         runOnUiThread {
                             statusText.text = "Disconnected"
@@ -549,6 +566,7 @@ class MainActivity : AppCompatActivity() {
                         android.util.Log.w("RemoteRadio", "playlist request failed action=$action code=${response.code}")
                         runOnUiThread {
                             if (response.code == 401) {
+                                android.util.Log.w("RemoteRadio", "401 on playlist request - marking disconnected")
                                 connected = false
                                 statusText.text = "Authentication failed"
                                 statusText.setBackgroundColor(0xFFF44336.toInt())
