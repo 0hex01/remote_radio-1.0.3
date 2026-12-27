@@ -6,8 +6,11 @@
 
 package com.hex01.remoteradio
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -162,6 +165,20 @@ class MainActivity : AppCompatActivity() {
         return "http://$ip:8082"
     }
 
+    private fun requestBatteryExemption() {
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        try {
+            startActivity(Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun toggleWebRemote() {
         if (!connected) {
             Toast.makeText(this, "Connect to the server first", Toast.LENGTH_SHORT).show()
@@ -203,6 +220,8 @@ class MainActivity : AppCompatActivity() {
                             .putString("serverIp", ip).putString("authToken", token).apply()
                         statusText.text = "Connected"
                         statusText.setBackgroundColor(0xFF4CAF27.toInt())
+                        startService(Intent(this@MainActivity, RemoteService::class.java))
+                        requestBatteryExemption()
                         startStatusPoll()
                         updateSelectionCount()
                         playlistAction("play")
@@ -230,6 +249,7 @@ class MainActivity : AppCompatActivity() {
     private fun disconnect() {
         connected = false
         statusJob?.cancel()
+        stopService(Intent(this, RemoteService::class.java))
         currentPath = ""
         runOnUiThread {
             statusText.text = "Disconnected"
@@ -266,7 +286,8 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     }
-                } catch (e: IOException) {
+                } catch (e: Exception) {
+                    android.util.Log.e("RemoteRadio", "status poll failed: ${e.javaClass.simpleName}: ${e.message}")
                     if (++failures >= 20) {
                         connected = false
                         runOnUiThread {
